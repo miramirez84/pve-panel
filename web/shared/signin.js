@@ -1,22 +1,23 @@
+import { t as tr, translateError } from '/shared/i18n.js?v=20261101-4';
 // Sign-in page extras shared by both portals: the single sign-on button, and
 // picking up where single sign-on left off (errors, or the 2FA step).
 
-import { api, esc } from '/shared/ui.js';
-import { signInSecondStep } from '/shared/twofa.js';
-import { passkeysSupported, signInWithPasskey } from '/shared/passkeys.js';
+import { api, esc } from '/shared/ui.js?v=20261101-4';
+import { signInSecondStep } from '/shared/twofa.js?v=20261101-4';
+import { passkeysSupported, signInWithPasskey } from '/shared/passkeys.js?v=20261101-4';
 
 const SSO_ERRORS = {
-  not_found: "There's no account for this sign-in. Ask your provider to add you.",
-  not_admin: "This account isn't an administrator.",
-  email_unverified: "Your identity provider hasn't confirmed your email address, so it can't be matched to an account.",
-  no_email: "The identity provider didn't share an email address. The email scope must be allowed for this app.",
-  domain: "Single sign-on isn't allowed for your email domain.",
-  linked_other: 'Your account is already linked to a different single sign-on identity. Ask your provider to unlink it.',
-  denied: 'Sign-in was cancelled at the identity provider.',
-  expired: "The sign-in couldn't be completed in this browser. Please try again. If it keeps happening, "
-    + 'your administrator can see the reason in the activity log.',
-  unavailable: 'Single sign-on is unavailable right now. Try again later.',
-  failed: "Single sign-on didn't work. Please try again.",
+  not_found: tr("There's no account for this sign-in. Ask your provider to add you."),
+  not_admin: tr("This account isn't an administrator."),
+  email_unverified: tr("Your identity provider hasn't confirmed your email address, so it can't be matched to an account."),
+  no_email: tr("The identity provider didn't share an email address. The email scope must be allowed for this app."),
+  domain: tr("Single sign-on isn't allowed for your email domain."),
+  linked_other: tr("Your account is already linked to a different single sign-on identity. Ask your provider to unlink it."),
+  denied: tr("Sign-in was cancelled at the identity provider."),
+  expired: tr("The sign-in couldn't be completed in this browser. Please try again. If it keeps happening,") + " "
+    + tr('your administrator can see the reason in the activity log.'),
+  unavailable: tr("Single sign-on is unavailable right now. Try again later."),
+  failed: tr("Single sign-on didn't work. Please try again."),
 };
 
 let options = null;
@@ -32,7 +33,7 @@ export async function prepareSignIn(form, { onSignedIn } = {}) {
     anchor.insertAdjacentHTML('beforebegin', `
       <button type="button" class="btn passkey-btn wide">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5 1.3 0 2.5.3 3.5.9"/><circle cx="17.5" cy="13.5" r="2.5"/><path d="M17.5 16v5l1.5-1.2M17.5 18.6l1.3 1"/></svg>
-        <span>Sign in with a passkey</span>
+        <span>${tr("Sign in with a passkey")}</span>
       </button>`);
     const btn = form.querySelector('.passkey-btn');
     btn.onclick = async () => {
@@ -55,10 +56,10 @@ export async function prepareSignIn(form, { onSignedIn } = {}) {
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4.5h4.5v15H14"/><path d="M10 8l4 4-4 4M14 12H4.5"/></svg>
         <span>${esc(options.oidc.label)}</span>
       </a>
-      ${options.password ? '<div class="or-divider" role="separator"><span>or with your password</span></div>' : ''}`);
+      ${options.password ? `<div class="or-divider" role="separator"><span>${tr("or with your password")}</span></div>` : ''}`);
   } else if (options.password && form.querySelector('.passkey-btn') && !form.querySelector('.or-divider')) {
     form.querySelector('label').insertAdjacentHTML('beforebegin',
-      '<div class="or-divider" role="separator"><span>or with your password</span></div>');
+      `<div class="or-divider" role="separator"><span>${tr("or with your password")}</span></div>`);
   }
   if (!options.password) {
     form.querySelectorAll('label, button[type=submit]').forEach((el) => { el.hidden = true; });

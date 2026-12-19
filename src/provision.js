@@ -1,5 +1,6 @@
 import { db, audit } from './db.js';
 import { config } from './config.js';
+import { assertNoWebExposure } from './publications.js';
 import {
   pve, clusterGuests, locateTemplate, waitTask, bootDiskKey, diskSizeGb, serial,
   invalidateGuestCache, guestPath,
@@ -504,6 +505,7 @@ export async function resizeServer(req, row, { cores, memoryMb, diskGb, restart 
 /** Destroys a customer-created server (must be stopped) and removes its record. */
 export async function deleteServer(req, row) {
   const guests = await clusterGuests(true);
+  assertNoWebExposure(row.vmid);
   const guest = guests.get(row.vmid);
 
   if (!guest) {
@@ -517,8 +519,14 @@ export async function deleteServer(req, row) {
   }
 
   const path = `/nodes/${encodeURIComponent(guest.node)}/qemu/${row.vmid}`;
-  const upid = await pve.del(path, { purge: 1, 'destroy-unreferenced-disks': 1 });
   db.prepare("UPDATE vms SET state = 'deleting' WHERE vmid = ?").run(row.vmid);
+  let upid;
+  try { upid = await pve.del(path, { purge: 1, 'destroy-unreferenced-disks': 1 }); }
+  catch (error) {
+    // A failed/uncertain deletion must not reopen the VPS for publication.
+    db.prepare("UPDATE vms SET state='failed',error=? WHERE vmid=?").run('Deletion was not confirmed; inspect Proxmox before retrying',row.vmid);
+    throw error;
+  }
   audit(req, row.vmid, 'server_delete_started');
 
   const actor = { account: { id: req.account.id }, ip: req.ip };

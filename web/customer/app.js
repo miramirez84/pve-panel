@@ -1,13 +1,17 @@
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261101-4';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
-} from '/shared/ui.js';
-import { icon, osIcon, brandMark, applyBrand } from '/shared/icons.js';
-import { netMap } from '/netmap.js';
-import { signInSecondStep, renderSecurity } from '/shared/twofa.js';
-import { prepareSignIn, resumeSso } from '/shared/signin.js';
-import { renderPasskeys } from '/shared/passkeys.js';
+} from '/shared/ui.js?v=20261101-4';
+import { icon, osIcon, brandMark, applyBrand } from '/shared/icons.js?v=20261101-4';
+import { netMap } from '/netmap.js?v=20261101-4';
+import { signInSecondStep, renderSecurity } from '/shared/twofa.js?v=20261101-4';
+import { prepareSignIn, resumeSso } from '/shared/signin.js?v=20261101-4';
+import { renderPasskeys } from '/shared/passkeys.js?v=20261101-4';
+import RFB from '/novnc/core/rfb.js';
+import { renderCustomerPublications, clearPublicationViews } from '/shared/publications.js?v=20261101-4';
 
+initLanguageControls();
 const brandReady = applyBrand();
 document.querySelectorAll('[data-brand-mark]').forEach((el) => { el.innerHTML = brandMark(30); });
 
@@ -15,7 +19,7 @@ setUnauthorizedHandler(() => showLogin());
 
 const OS_NAMES = {
   l26: 'Linux', l24: 'Linux 2.4', win11: 'Windows 11 / 2022+', win10: 'Windows 10 / 2016–2019',
-  win8: 'Windows 8 / 2012', win7: 'Windows 7 / 2008 R2', other: 'Other',
+  win8: 'Windows 8 / 2012', win7: 'Windows 7 / 2008 R2', other: tr("Other"),
   debian: 'Debian', ubuntu: 'Ubuntu', centos: 'CentOS', alpine: 'Alpine', fedora: 'Fedora',
   archlinux: 'Arch Linux', rocky: 'Rocky Linux', almalinux: 'AlmaLinux', opensuse: 'openSUSE',
 };
@@ -34,7 +38,105 @@ const state = {
   tab: 'overview',
   timeframe: 'hour',
   busy: new Set(),       // vmids with a running task
+  sshKeys: null,
+  vpn: null,
+  newDevice: null,
+  resizeFrom: null,
+  poll: null,
+  tsTimer: null,
+  updTimer: null,
 };
+
+const consoleScaleKey = 'pve-panel-console-scale';
+let embeddedRfb;
+let embeddedResizeObserver;
+
+function closeEmbeddedConsole() {
+  embeddedResizeObserver?.disconnect();
+  embeddedResizeObserver = null;
+  if (embeddedRfb) {
+    embeddedRfb.disconnect();
+    embeddedRfb = null;
+  }
+}
+
+function resetAccountState() {
+  clearPublicationViews();
+  closeEmbeddedConsole();
+  clearInterval(state.poll);
+  clearTimeout(state.tsTimer);
+  clearTimeout(state.updTimer);
+  state.me = null;
+  state.account = { canCreate: false };
+  state.templates = null;
+  state.view = 'overview';
+  state.vpnSummary = null;
+  state.mapAnimated = false;
+  state.vms = [];
+  state.selected = null;
+  state.detail = null;
+  state.tab = 'overview';
+  state.timeframe = 'hour';
+  state.busy.clear();
+  state.sshKeys = null;
+  state.vpn = null;
+  state.newDevice = null;
+  state.resizeFrom = null;
+  state.poll = null;
+  state.tsTimer = null;
+  state.updTimer = null;
+}
+
+function embeddedScaleMode() {
+  return localStorage.getItem(consoleScaleKey) === 'fit' ? 'fit' : 'actual';
+}
+
+function applyEmbeddedScale() {
+  if (!embeddedRfb) return;
+  embeddedRfb.scaleViewport = $('#embedded-scale').value === 'fit';
+  requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+}
+
+function setEmbeddedControlsEnabled(enabled) {
+  for (const id of ['embedded-scale', 'embedded-cad', 'embedded-paste', 'embedded-fullscreen']) {
+    const control = $(`#${id}`);
+    if (control) control.disabled = !enabled;
+  }
+}
+
+async function connectEmbeddedConsole(vmid) {
+  const screen = $('#embedded-screen');
+  const status = $('#embedded-console-status');
+  if (!screen || !status) return;
+  try {
+    const data = await api(`/api/vms/${vmid}/console`, { method: 'POST' });
+    if (state.tab !== 'console' || state.selected !== vmid || !document.contains(screen)) return;
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    embeddedRfb = new RFB(screen, `${proto}://${location.host}/api/console/${data.session}`, {
+      credentials: { password: data.password },
+    });
+    embeddedRfb.resizeSession = false;
+    applyEmbeddedScale();
+    embeddedRfb.addEventListener('connect', () => {
+      status.textContent = data.name || tr("Server {0}", {0: vmid});
+      status.closest('.embedded-console-status')?.classList.add('running');
+      setEmbeddedControlsEnabled(true);
+      embeddedRfb.focus();
+    });
+    embeddedRfb.addEventListener('disconnect', (event) => {
+      status.textContent = event.detail.clean ? tr("Disconnected") : tr("Connection lost");
+      status.closest('.embedded-console-status')?.classList.remove('running');
+      setEmbeddedControlsEnabled(false);
+    });
+    embeddedRfb.addEventListener('credentialsrequired', () => embeddedRfb?.sendCredentials({ password: data.password }));
+    embeddedResizeObserver = new ResizeObserver(() => {
+      if (embeddedRfb?.scaleViewport) window.dispatchEvent(new Event('resize'));
+    });
+    embeddedResizeObserver.observe($('#embedded-console'));
+  } catch (err) {
+    status.textContent = err.message;
+  }
+}
 
 // ---------- sign-in --------------------------------------------------------
 function resetLogin() {
@@ -50,7 +152,7 @@ const signInReady = prepareSignIn($('#login-form'), {
 });
 
 async function showLogin() {
-  clearInterval(state.poll);
+  resetAccountState();
   $('#app-view').hidden = true;
   $('#login-view').hidden = false;
   resetLogin();
@@ -101,9 +203,6 @@ $('#login-form').addEventListener('submit', async (e) => {
 
 $('#logout').addEventListener('click', async () => {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
-  state.selected = null;
-  state.view = 'overview';
-  state.mapAnimated = false;
   history.replaceState(null, '', location.pathname); // next sign-in starts on the overview
   showLogin();
 });
@@ -114,7 +213,7 @@ async function loadList() {
   renderList();
 }
 
-const STATE_TEXT = { creating: 'Setting up…', deleting: 'Deleting…', failed: 'Setup failed' };
+const STATE_TEXT = { creating: tr("Setting up…"), deleting: tr("Deleting…"), failed: tr("Setup failed") };
 
 /** 'running' | 'stopped' | 'busy' | 'failed' — drives colours everywhere. */
 function statusOf(vm) {
@@ -123,15 +222,15 @@ function statusOf(vm) {
   return vm.status === 'running' ? 'running' : 'stopped';
 }
 const statusWord = (vm) => STATE_TEXT[vm.state]
-  ?? (state.busy.has(vm.vmid) ? 'Working…' : vm.status === 'running' ? 'Running' : 'Stopped');
+  ?? (state.busy.has(vm.vmid) ? tr("Working…") : vm.status === 'running' ? tr("Running") : tr("Stopped"));
 
 function renderList() {
   $('#rack-actions').innerHTML = [
-    `<button class="nav-item" id="nav-overview" aria-current="${state.view === 'overview'}">${icon('overview')}<span>Overview</span></button>`,
+    `<button class="nav-item" id="nav-overview" aria-current="${state.view === 'overview'}">${icon('overview')}<span>${tr("Overview")}</span></button>`,
     state.account.canCreate
-      ? `<button class="nav-item" id="new-server" aria-current="${state.view === 'create'}">${icon('plus')}<span>New server</span></button>` : '',
+      ? `<button class="nav-item" id="new-server" aria-current="${state.view === 'create'}">${icon('plus')}<span>${tr("New server")}</span></button>` : '',
     state.account.vpn?.enabled
-      ? `<button class="nav-item" id="vpn-access" aria-current="${state.view === 'vpn'}">${icon('shield')}<span>VPN access</span></button>` : '',
+      ? `<button class="nav-item" id="vpn-access" aria-current="${state.view === 'vpn'}">${icon('shield')}<span>${tr("VPN access")}</span></button>` : '',
   ].join('');
 
   $('#vm-count').textContent = state.vms.length ? String(state.vms.length) : '';
@@ -145,7 +244,7 @@ function renderList() {
           </span>
         </button>
       </li>`).join('')
-    : '<li class="side-empty">No servers yet</li>';
+    : `<li class="side-empty">${tr("No servers yet")}</li>`;
 }
 
 $('#vm-list').addEventListener('click', (e) => {
@@ -155,6 +254,7 @@ $('#vm-list').addEventListener('click', (e) => {
 
 // ---------- overview ---------------------------------------------------------
 async function openHome() {
+  closeEmbeddedConsole();
   state.view = 'overview';
   state.selected = null;
   history.replaceState(null, '', location.pathname);
@@ -189,9 +289,9 @@ function serverRow(vm) {
   const ready = vm.state === 'ready' && vm.status === 'running';
   const facts = [
     vm.os === 'windows' ? 'Windows' : vm.os === 'linux' ? 'Linux' : null,
-    vm.cores ? `${vm.cores} ${vm.cores === 1 ? 'core' : 'cores'}` : null,
-    vm.maxmem ? `${bytes(vm.maxmem)} memory` : null,
-    vm.maxdisk ? `${bytes(vm.maxdisk)} disk` : null,
+    vm.cores ? `${vm.cores} ${vm.cores === 1 ? tr('core') : tr('cores')}` : null,
+    vm.maxmem ? tr("{0} memory", {0: bytes(vm.maxmem)}) : null,
+    vm.maxdisk ? tr("{0} disk", {0: bytes(vm.maxdisk)}) : null,
   ].filter(Boolean).join(', ');
   return `
     <li>
@@ -199,12 +299,12 @@ function serverRow(vm) {
         <span class="os-tile os-${vm.os ?? 'other'}">${osIcon(vm.os, 22)}</span>
         <span class="row-main">
           <span class="row-name">${esc(vm.name)}</span>
-          <span class="row-facts">${esc(facts || (vm.type === 'lxc' ? 'Container' : 'Virtual machine'))} ${expiryBadge(vm.expiry)}</span>
+          <span class="row-facts">${esc(facts || (vm.type === 'lxc' ? tr("Container") : tr("Virtual machine")))} ${expiryBadge(vm.expiry)}</span>
         </span>
         <span class="pill pill-${st}">${esc(statusWord(vm))}</span>
         <span class="row-load" ${ready ? '' : 'hidden'}>
           <span class="load"><span class="load-label">CPU</span><span class="meter"><i style="width:${Math.min(100, (vm.cpu ?? 0) * 100)}%"></i></span><span class="load-val">${pct(vm.cpu)}</span></span>
-          <span class="load"><span class="load-label">Memory</span><span class="meter"><i style="width:${Math.min(100, memShare * 100)}%"></i></span><span class="load-val">${pct(memShare)}</span></span>
+          <span class="load"><span class="load-label">${tr("Memory")}</span><span class="meter"><i style="width:${Math.min(100, memShare * 100)}%"></i></span><span class="load-val">${pct(memShare)}</span></span>
         </span>
       </button>
     </li>`;
@@ -214,28 +314,27 @@ function renderHome() {
   const running = state.vms.filter((v) => v.state === 'ready' && v.status === 'running').length;
   const n = state.vms.length;
   const lede = n
-    ? `${n} server${n === 1 ? '' : 's'}, ${running} running.`
+    ? tr(n === 1 ? 'One server, {0} running.' : '{1} servers, {0} running.', {0: running, 1: n})
     : state.account.canCreate
-      ? 'You have no servers yet. Create your first one; it is ready to use in a few minutes.'
-      : 'You have no servers yet. When your provider adds one to your account, it appears here.';
+      ? tr("You have no servers yet. Create your first one; it is ready to use in a few minutes.")
+      : tr("You have no servers yet. When your provider adds one to your account, it appears here.");
 
   $('#detail').innerHTML = `
     <div class="page">
       <header class="page-head">
         <div>
-          <h1>Overview</h1>
+          <h1>${tr("Overview")}</h1>
           <p class="lede">${lede}</p>
         </div>
-        ${state.account.canCreate ? `<button class="btn primary" data-open-create>${icon('plus')}<span>New server</span></button>` : ''}
+        ${state.account.canCreate ? `<button class="btn primary" data-open-create>${icon('plus')}<span>${tr("New server")}</span></button>` : ''}
       </header>
-      <section class="map-card" aria-label="Network map">
+      <section class="map-card" aria-label="${tr("Network map")}">
         <div id="netmap-holder"></div>
-        ${state.account.network ? `<p class="map-note">Servers in your private network reach the internet and each other.
-          Other customers and internal networks are blocked.</p>` : ''}
+        ${state.account.network ? `<p class="map-note">${tr("Servers in your private network reach the internet and each other. Other customers and internal networks are blocked.")}</p>` : ''}
       </section>
       ${n ? `
         <section class="server-list">
-          <h2 class="h2">Servers</h2>
+          <h2 class="h2">${tr("Servers")}</h2>
           <ul class="rows">${state.vms.map(serverRow).join('')}</ul>
         </section>` : ''}
     </div>`;
@@ -246,6 +345,7 @@ function renderHome() {
 }
 
 async function select(vmid) {
+  closeEmbeddedConsole();
   if (!state.vms.some((v) => v.vmid === vmid)) return openHome();
   state.view = 'server';
   state.selected = vmid;
@@ -270,8 +370,8 @@ async function loadDetail() {
 }
 
 const crumbs = () => `
-  <nav class="crumbs" aria-label="Breadcrumb">
-    <button class="link-btn" data-open="overview">${icon('back', { size: 16 })}<span>Overview</span></button>
+  <nav class="crumbs" aria-label="${tr("Breadcrumb")}">
+    <button class="link-btn" data-open="overview">${icon('back', { size: 16 })}<span>${tr("Overview")}</span></button>
   </nav>`;
 
 function renderPending(vm) {
@@ -279,19 +379,18 @@ function renderPending(vm) {
   const body = {
     creating: `
       ${vm.progress ? `<p class="progress-step"><span class="spinner" aria-hidden="true"></span>${esc(vm.progress)}…</p>` : ''}
-      <p>Your server is being set up. Linux servers are usually ready in a few minutes; Windows
-        servers take 10 to 20 minutes because Windows finishes its own setup first. This page updates by itself.</p>
-      <p class="muted">When it's ready you can sign in with the user and password or SSH key you chose.</p>`,
-    deleting: '<p class="progress-step"><span class="spinner" aria-hidden="true"></span>Deleting the server and its disks…</p>',
+      <p>${tr("Your server is being set up. Linux servers are usually ready in a few minutes; Windows servers take 10 to 20 minutes because Windows finishes its own setup first. This page updates by itself.")}</p>
+      <p class="muted">${tr("When it's ready you can sign in with the user and password or SSH key you chose.")}</p>`,
+    deleting: `<p class="progress-step"><span class="spinner" aria-hidden="true"></span>${tr("Deleting the server and its disks…")}</p>`,
     failed: `
-      <p>Setting up this server didn't work.</p>
-      ${vm.error ? `<p class="error-box">${esc(vm.error)}</p>` : ''}
+      <p>${tr("Setting up this server didn't work.")}</p>
+      ${vm.error ? `<p class="error-box">${esc(translateError(vm.error))}</p>` : ''}
       <p class="muted">${vm.reinstallable && state.account.canCreate
-        ? 'Reinstall it to try again, remove it, or contact support if it keeps happening.'
-        : 'Remove it and try again, or contact support if it keeps happening.'}</p>
+        ? tr("Reinstall it to try again, remove it, or contact support if it keeps happening.")
+        : tr("Remove it and try again, or contact support if it keeps happening.")}</p>
       <div class="row">
-        ${vm.reinstallable && state.account.canCreate ? `<button class="btn" data-reinstall>${icon('restart')}<span>Reinstall</span></button>` : ''}
-        ${vm.deletable ? `<button class="btn danger" data-delete-server>${icon('trash')}<span>Remove server</span></button>` : ''}
+        ${vm.reinstallable && state.account.canCreate ? `<button class="btn" data-reinstall>${icon('restart')}<span>${tr("Reinstall")}</span></button>` : ''}
+        ${vm.deletable ? `<button class="btn danger" data-delete-server>${icon('trash')}<span>${tr("Remove server")}</span></button>` : ''}
       </div>`,
   }[vm.state];
   $('#detail').innerHTML = `
@@ -309,22 +408,25 @@ function renderPending(vm) {
 }
 
 function renderDetail() {
+  closeEmbeddedConsole();
   const vm = state.detail;
   const busy = state.busy.has(vm.vmid);
   const running = vm.status === 'running';
   const st = busy ? 'busy' : running ? 'running' : 'stopped';
-  const statusText = busy ? 'Working…' : running ? `Running for ${duration(vm.uptime)}` : 'Stopped';
+  const statusText = busy ? tr("Working…") : running ? tr("Running for {0}", {0: duration(vm.uptime)}) : tr("Stopped");
   const facts = [
     OS_NAMES[vm.os] ?? null,
-    vm.cores ? `${vm.cores} ${vm.cores === 1 ? 'core' : 'cores'}` : null,
-    vm.memoryMb ? `${bytes(vm.memoryMb * 1024 * 1024)} memory` : null,
+    vm.cores ? `${vm.cores} ${vm.cores === 1 ? tr('core') : tr('cores')}` : null,
+    vm.memoryMb ? tr("{0} memory", {0: bytes(vm.memoryMb * 1024 * 1024)}) : null,
   ].filter(Boolean).join(', ');
-  const tabs = [['overview', 'Overview', 'chart'], ['snapshots', 'Snapshots', 'camera'], ['console', 'Console', 'terminal']];
-  if (state.account.tailscale) tabs.push(['remote', 'Remote access', 'link']);
-  if (vm.osFamily === 'windows') tabs.push(['updates', 'Updates', 'download']);
+  const tabs = [['overview', tr("Overview"), 'chart'], ['snapshots', tr("Snapshots"), 'camera'], ['console', tr("Console"), 'terminal']];
+  if (vm.osFamily === 'linux') tabs.push(['ssh', tr("SSH access"), 'key']);
+  tabs.push(['publications', tr('Domains and websites'), 'link']);
+  if (state.account.tailscale) tabs.push(['remote', tr("Remote access"), 'link']);
+  if (vm.osFamily === 'windows') tabs.push(['updates', tr("Updates"), 'download']);
 
   $('#detail').innerHTML = `
-    <div class="page">
+    <div class="page${state.tab === 'console' ? ' page-console' : ''}">
       ${crumbs()}
       <header class="server-head">
         <span class="os-tile os-${vm.osFamily ?? 'other'} big">${osIcon(vm.osFamily, 28)}</span>
@@ -332,11 +434,12 @@ function renderDetail() {
           <h1>${esc(vm.name)}</h1>
           <p class="state-line"><span class="pill pill-${st}">${statusText}</span><span class="muted">${esc(facts)}</span></p>
         </div>
-        <div class="power" role="group" aria-label="Power">
-          <button class="btn primary" data-power="start" ${running || busy || vm.expiry?.expired ? 'disabled' : ''}>${icon('play')}<span>Start</span></button>
-          <button class="btn" data-power="shutdown" ${!running || busy ? 'disabled' : ''}>${icon('power')}<span>Shut down</span></button>
-          <button class="btn" data-power="reboot" ${!running || busy ? 'disabled' : ''}>${icon('restart')}<span>Restart</span></button>
-          <button class="btn danger" data-power="stop" ${!running || busy ? 'disabled' : ''}>${icon('stop')}<span>Force stop</span></button>
+        <div class="power" role="group" aria-label="${tr("Power")}">
+          <button class="btn primary" data-power="start" ${running || busy || vm.expiry?.expired ? 'disabled' : ''}>${icon('play')}<span>${tr("Start")}</span></button>
+          <button class="btn" id="open-console" ${!running ? 'disabled' : ''}>${icon('terminal')}<span>${tr("Console")}</span></button>
+          <button class="btn" data-power="shutdown" ${!running || busy ? 'disabled' : ''}>${icon('power')}<span>${tr("Shut down")}</span></button>
+          <button class="btn" data-power="reboot" ${!running || busy ? 'disabled' : ''}>${icon('restart')}<span>${tr("Restart")}</span></button>
+          <button class="btn danger" data-power="stop" ${!running || busy ? 'disabled' : ''}>${icon('stop')}<span>${tr("Force stop")}</span></button>
         </div>
       </header>
       ${expiryBanner(vm)}
@@ -352,64 +455,105 @@ function renderDetail() {
 }
 
 function renderTab() {
+  clearPublicationViews();
+  closeEmbeddedConsole();
   const body = $('#tab-body');
   if (state.tab === 'overview') renderOverview(body);
   if (state.tab === 'snapshots') renderSnapshots(body);
   if (state.tab === 'console') renderConsole(body);
   if (state.tab === 'remote') renderRemote(body);
   if (state.tab === 'updates') renderUpdates(body);
+  if (state.tab === 'ssh') renderSshAccess(body);
+  if (state.tab === 'publications') renderCustomerPublications(body, state.selected);
+}
+
+async function accountSshKeys(refresh = false) {
+  if (refresh || !state.sshKeys) state.sshKeys = await api('/api/account/ssh-keys');
+  return state.sshKeys;
+}
+
+async function renderSshAccess(body) {
+  body.innerHTML = `<p class="muted">${tr("Loading SSH access…")}</p>`;
+  try {
+    const [access, keys] = await Promise.all([
+      api(`/api/vms/${state.selected}/ssh-access`), accountSshKeys(),
+    ]);
+    if (state.tab !== 'ssh') return;
+    if (!access.enabled) {
+      body.innerHTML = `<div class="empty"><h2>${tr("SSH key management is not enabled")}</h2>
+        <p class="muted">${tr("Ask your provider to configure the Linux login user for this server.")}</p></div>`;
+      return;
+    }
+    const installed = new Set(access.installedKeyIds);
+    body.innerHTML = `
+      <div class="section-head"><div><h2 class="h2" style="margin:0">${tr("SSH access")}</h2>
+        <p class="muted">${tr("Managed login user:")} <span class="mono">${esc(access.user)}</span></p></div></div>
+      <div class="security-card ssh-password-card">
+        <div><h3>${tr("Password access")}</h3><p class="muted">${access.passwordDisabled
+          ? tr("Password sign-in is disabled for this user.")
+          : tr("Password sign-in is currently allowed for this user.")}</p></div>
+        <button class="btn ${access.passwordDisabled ? '' : 'danger'}" data-ssh-password="${access.passwordDisabled ? 'enable' : 'disable'}">
+          ${access.passwordDisabled ? tr("Enable password") : tr("Disable password")}</button>
+      </div>
+      <h3>${tr("Your keys on this server")}</h3>
+      ${keys.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>${tr("Name")}</th><th>${tr("Fingerprint")}</th><th>${tr("Status")}</th><th></th></tr></thead><tbody>
+        ${keys.map((key) => `<tr><td>${esc(key.name)}</td><td class="mono small">${esc(key.fingerprint)}</td>
+          <td>${installed.has(key.id) ? `<span class="pill pill-running">${tr("Installed")}</span>` : `<span class="pill">${tr("Not installed")}</span>`}</td>
+          <td class="actions"><button class="btn ${installed.has(key.id) ? 'danger' : ''}" data-ssh-key="${key.id}" data-action="${installed.has(key.id) ? 'remove' : 'install'}">
+            ${installed.has(key.id) ? tr("Remove") : tr("Install")}</button></td></tr>`).join('')}
+        </tbody></table></div>` : `<div class="empty"><p>${tr("You have no SSH keys yet.")}</p>
+          <button class="btn" data-open-account-keys>${tr("Add a key in Account")}</button></div>`}
+      <p class="muted small">${tr("Keep an existing session or the web console open while changing authentication.")}</p>`;
+  } catch (err) { body.innerHTML = ''; fail(err); }
 }
 
 function renderOverview(body) {
   const vm = state.detail;
   const ips = vm.ips?.length ? vm.ips.map((ip) => `<div class="mono">${esc(ip)}</div>`).join('')
-    : vm.type === 'qemu' ? '<span class="muted">Install the QEMU guest agent to show addresses</span>'
-    : '<span class="muted">–</span>';
+    : vm.type === 'qemu' ? `<span class="muted">${tr("Install the QEMU guest agent to show addresses")}</span>`
+    : `<span class="muted">–</span>`;
 
   body.innerHTML = `
     <dl class="specs">
-      <div><dt>Server ID</dt><dd class="mono">${vm.vmid}</dd></div>
-      <div><dt>Operating system</dt><dd>${esc(OS_NAMES[vm.os] ?? vm.os ?? '–')}</dd></div>
-      <div><dt>CPU cores</dt><dd>${vm.cores ?? '–'}</dd></div>
-      <div><dt>Memory</dt><dd>${vm.memoryMb ? bytes(vm.memoryMb * 1024 * 1024) : bytes(vm.maxmem)}</dd></div>
-      <div><dt>Disk</dt><dd>${bytes(vm.maxdisk)}</dd></div>
-      <div class="wide"><dt>IP addresses</dt><dd>${ips}</dd></div>
+      <div><dt>${tr("Server ID")}</dt><dd class="mono">${vm.vmid}</dd></div>
+      <div><dt>${tr("Operating system")}</dt><dd>${esc(OS_NAMES[vm.os] ?? vm.os ?? '–')}</dd></div>
+      <div><dt>${tr("CPU cores")}</dt><dd>${vm.cores ?? '–'}</dd></div>
+      <div><dt>${tr("Memory")}</dt><dd>${vm.memoryMb ? bytes(vm.memoryMb * 1024 * 1024) : bytes(vm.maxmem)}</dd></div>
+      <div><dt>${tr("Disk")}</dt><dd>${bytes(vm.maxdisk)}</dd></div>
+      <div class="wide"><dt>${tr("IP addresses")}</dt><dd>${ips}</dd></div>
     </dl>
     ${vm.pendingSize ? `
       <div class="notice warn size-pending">
-        <p><strong>Size change waiting for a restart:</strong> ${esc(vm.pendingSize.cores)} ${vm.pendingSize.cores === 1 ? 'core' : 'cores'},
-          ${esc(bytes(vm.pendingSize.memoryMb * 1024 * 1024))} memory. It takes effect when the server is restarted from this
-          panel; a restart inside the server isn't enough.</p>
-        <button class="btn" data-power="reboot">${icon('restart')}<span>Restart now</span></button>
+        <p><strong>${tr("Size change waiting for a restart:")}</strong> ${tr("{0} {1}, {2} memory. It takes effect when the server is restarted from this panel; a restart inside the server isn't enough.", {0: esc(vm.pendingSize.cores), 1: vm.pendingSize.cores === 1 ? tr('core') : tr('cores'), 2: esc(bytes(vm.pendingSize.memoryMb * 1024 * 1024))})}</p>
+        <button class="btn" data-power="reboot">${icon('restart')}<span>${tr("Restart now")}</span></button>
       </div>` : ''}
     ${vm.resizable && state.account.canCreate ? `
-      <div class="row size-row"><button class="btn" data-resize>${icon('server')}<span>Change size…</span></button></div>` : ''}
+      <div class="row size-row"><button class="btn" data-resize>${icon('server')}<span>${tr("Change size…")}</span></button></div>` : ''}
 
     <div class="section-head">
-      <h2>Usage</h2>
-      <div class="segmented" role="group" aria-label="Time range">
-        ${[['hour', '1 hour'], ['day', '1 day'], ['week', '1 week'], ['month', '1 month']].map(([tf, label]) =>
+      <h2>${tr("Usage")}</h2>
+      <div class="segmented" role="group" aria-label="${tr("Time range")}">
+        ${[['hour', tr('1 hour')], ['day', tr('1 day')], ['week', tr('1 week')], ['month', tr('1 month')]].map(([tf, label]) =>
           `<button data-tf="${tf}" aria-pressed="${state.timeframe === tf}">${label}</button>`).join('')}
       </div>
     </div>
-    <div class="charts" id="charts"><p class="muted">Loading graphs…</p></div>
+    <div class="charts" id="charts"><p class="muted">${tr("Loading graphs…")}</p></div>
     ${vm.reinstallable && state.account.canCreate ? `
       <div class="danger-zone">
         <div>
-          <h2>Reinstall</h2>
-          <p class="muted">Start fresh with a new copy of an image. Everything on the server is erased, snapshots too;
-            name, size and network address stay.</p>
+          <h2>${tr("Reinstall")}</h2>
+          <p class="muted">${tr("Start fresh with a new copy of an image. Everything on the server is erased, snapshots too; name, size and network address stay.")}</p>
         </div>
-        <button class="btn danger" data-reinstall>${icon('restart')}<span>Reinstall…</span></button>
+        <button class="btn danger" data-reinstall>${icon('restart')}<span>${tr("Reinstall…")}</span></button>
       </div>` : ''}
     ${vm.deletable ? `
       <div class="danger-zone">
         <div>
-          <h2>Delete server</h2>
-          <p class="muted">Permanently deletes the server, its disks and snapshots. ${vm.status === 'running'
-            ? 'Shut it down first.' : 'This cannot be undone.'}</p>
+          <h2>${tr("Delete server")}</h2>
+          <p class="muted">${tr("Permanently deletes the server, its disks and snapshots. {0}", {0: vm.status === 'running'
+            ? tr("Shut it down first.") : tr("This cannot be undone.")})}</p>
         </div>
-        <button class="btn danger" data-delete-server ${vm.status === 'running' ? 'disabled' : ''}>${icon('trash')}<span>Delete server</span></button>
+        <button class="btn danger" data-delete-server ${vm.status === 'running' ? 'disabled' : ''}>${icon('trash')}<span>${tr("Delete server")}</span></button>
       </div>` : ''}`;
 
   loadCharts();
@@ -428,9 +572,9 @@ async function loadCharts() {
 
     el.innerHTML = `
       ${chart('CPU', pct(last.cpu), [points.map((p) => p.cpu)], 1)}
-      ${chart('Memory', `${bytes(last.mem)} of ${bytes(maxmem)}`, [points.map((p) => p.mem)], maxmem)}
-      ${chart('Network', `${bytes(last.netin)}/s in`, [points.map((p) => p.netin), points.map((p) => p.netout)], null,
-        ['Incoming', 'Outgoing'])}`;
+      ${chart(tr("Memory"), tr("{0} of {1}", {0: bytes(last.mem), 1: bytes(maxmem)}), [points.map((p) => p.mem)], maxmem)}
+      ${chart(tr("Network"), tr("{0}/s in", {0: bytes(last.netin)}), [points.map((p) => p.netin), points.map((p) => p.netout)], null,
+        [tr("Incoming"), tr("Outgoing")])}`;
   } catch (err) { fail(err); }
 }
 
@@ -459,13 +603,13 @@ function chart(title, current, series, fixedMax, legend) {
   return `
     <figure class="chart" style="margin:0">
       <h3>${esc(title)} <span>${esc(current)}</span></h3>
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(title)} over time">${paths}</svg>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${tr("{4} over time", {4: esc(title)})}">${paths}</svg>
       ${legend ? `<div class="legend">${legend.map((l, i) => `<span><i style="background:${colors[i]}"></i>${esc(l)}</span>`).join('')}</div>` : ''}
     </figure>`;
 }
 
 async function renderSnapshots(body) {
-  body.innerHTML = '<p class="muted">Loading snapshots…</p>';
+  body.innerHTML = `<p class="muted">${tr("Loading snapshots…")}</p>`;
   const vmid = state.selected;
   let snaps;
   try { snaps = await api(`/api/vms/${vmid}/snapshots`); } catch (err) { return fail(err); }
@@ -475,31 +619,31 @@ async function renderSnapshots(body) {
   const canRam = state.detail.type === 'qemu';
   const running = state.detail.status === 'running';
   body.innerHTML = `
-    <div class="section-head"><h2>Snapshots</h2></div>
+    <div class="section-head"><h2>${tr("Snapshots")}</h2></div>
     ${snaps.length ? `
       <ul class="snap-list">
         ${snaps.map((s) => `
           <li>
             <div class="grow">
               <div class="mono">${esc(s.name)}</div>
-              <div class="muted">${s.time ? new Date(s.time * 1000).toLocaleString() : ''}${s.includesRam ? ' – includes RAM' : ''}${s.description ? ` – ${esc(s.description)}` : ''}</div>
+              <div class="muted">${s.time ? new Date(s.time * 1000).toLocaleString(getLocale()) : ''}${s.includesRam ? tr(' – includes RAM') : ''}${s.description ? ` – ${esc(s.description)}` : ''}</div>
             </div>
-            <button class="btn" data-rollback="${esc(s.name)}" ${busy ? 'disabled' : ''}>Roll back</button>
-            <button class="btn danger" data-delsnap="${esc(s.name)}" ${busy ? 'disabled' : ''}>Delete</button>
+            <button class="btn" data-rollback="${esc(s.name)}" ${busy ? 'disabled' : ''}>${tr("Roll back")}</button>
+            <button class="btn danger" data-delsnap="${esc(s.name)}" ${busy ? 'disabled' : ''}>${tr("Delete")}</button>
           </li>`).join('')}
-      </ul>` : '<p class="muted">No snapshots yet. Take one before risky changes so you can return to this point.</p>'}
+      </ul>` : `<p class="muted">${tr("No snapshots yet. Take one before risky changes so you can return to this point.")}</p>`}
 
     <form id="snap-form" class="snap-form">
-      <label>Name <input name="name" required pattern="[A-Za-z][A-Za-z0-9_\\-]{1,39}" placeholder="before-upgrade"></label>
-      <label>Note <input name="description" maxlength="200" placeholder="Optional"></label>
-      <button class="btn primary" ${busy ? 'disabled' : ''}>Take snapshot</button>
+      <label>${tr("Name")} <input name="name" required pattern="[A-Za-z][A-Za-z0-9_\\-]{1,39}" placeholder="before-upgrade"></label>
+      <label>${tr("Note")} <input name="description" maxlength="200" placeholder="${tr("Optional")}"></label>
+      <button class="btn primary" ${busy ? 'disabled' : ''}>${tr("Take snapshot")}</button>
       ${canRam ? `
         <label class="check">
           <input type="checkbox" name="includeRam" ${running ? 'checked' : ''} ${running ? '' : 'disabled'}>
-          <span>Include RAM
+          <span>${tr("Include RAM")}
             <span class="muted">${running
-              ? 'Saves the running state so a rollback resumes exactly where it was. Uses extra disk space equal to the memory in use.'
-              : 'Only available while the server is running.'}</span>
+              ? tr("Saves the running state so a rollback resumes exactly where it was. Uses extra disk space equal to the memory in use.")
+              : tr("Only available while the server is running.")}</span>
           </span>
         </label>` : ''}
     </form>`;
@@ -508,16 +652,90 @@ async function renderSnapshots(body) {
 function renderConsole(body) {
   const running = state.detail.status === 'running';
   body.innerHTML = `
-    <div class="section-head"><h2>Console</h2></div>
-    <p class="muted" style="max-width:60ch">The console shows your server's screen as if a monitor were attached. Use it when you can't reach the server over SSH or remote desktop.</p>
-    <button class="btn primary" id="open-console" ${running ? '' : 'disabled'}>${icon('terminal')}<span>Open console</span></button>
-    ${running ? '' : '<p class="muted">Start the server to open its console.</p>'}`;
-}
+    <div class="section-head">
+      <button class="btn primary" id="toggle-embedded-console" ${running ? '' : 'disabled'}>${icon('terminal')}<span>${tr("Open console")}</span></button>
+    </div>
+    <div class="embedded-console-bar">
+      <span class="embedded-console-status"><i class="led"></i><span id="embedded-console-status">${esc(state.detail.name)}</span></span>
+      <span class="spacer"></span>
+      <select id="embedded-scale" aria-label="${tr("Console scaling")}" title="${tr("Console scaling")}" disabled>
+        <option value="actual">100%</option>
+        <option value="fit">${tr("Fit")}</option>
+      </select>
+      <button class="btn" id="embedded-cad" disabled>${icon('terminal')}<span>Ctrl+Alt+Del</span></button>
+      <button class="btn" id="embedded-paste" disabled><span>${tr("Paste")}</span></button>
+      <button class="btn" id="embedded-fullscreen" disabled><span>${tr("Full screen")}</span></button>
+    </div>
+    <div id="embedded-console-mount"></div>
+    ${running ? '' : `<p class="muted">${tr("Start the server to open its console.")}</p>`}`;
 
+  $('#embedded-scale').value = embeddedScaleMode();
+  $('#embedded-scale').addEventListener('change', (event) => {
+    localStorage.setItem(consoleScaleKey, event.target.value);
+    applyEmbeddedScale();
+  });
+  $('#embedded-cad').addEventListener('click', () => embeddedRfb?.sendCtrlAltDel());
+  $('#embedded-paste').addEventListener('click', async () => {
+    const text = await navigator.clipboard.readText().catch(() => '');
+    for (const ch of text.slice(0, 2000)) {
+      const cp = ch.codePointAt(0);
+      embeddedRfb?.sendKey(ch === '\n' ? 0xff0d : cp < 0x100 ? cp : 0x01000000 + cp);
+    }
+    embeddedRfb?.focus();
+  });
+  $('#embedded-fullscreen').addEventListener('click', () => $('#embedded-console')?.requestFullscreen?.());
+  if (!running) return;
+
+  const toggle = $('#toggle-embedded-console');
+  const mount = $('#embedded-console-mount');
+  toggle.addEventListener('click', () => {
+    if (mount.childElementCount) {
+      closeEmbeddedConsole();
+      mount.innerHTML = '';
+      $('#embedded-console-status').textContent = state.detail.name;
+      $('#embedded-console-status').closest('.embedded-console-status').classList.remove('running');
+      setEmbeddedControlsEnabled(false);
+      toggle.classList.remove('danger');
+      toggle.classList.add('primary');
+      toggle.innerHTML = `${icon('terminal')}<span>${tr("Open console")}</span>`;
+      return;
+    }
+    mount.innerHTML = `
+      <div class="embedded-console" id="embedded-console">
+        <div class="embedded-screen" id="embedded-screen"></div>
+        <div class="console-resizer" id="console-resizer" role="separator" aria-label="${tr("Resize console")}"></div>
+      </div>
+      <p class="console-resize-hint muted">${tr("Drag the lower edge to change the console height.")}</p>`;
+    toggle.classList.remove('primary');
+    toggle.classList.add('danger');
+    toggle.innerHTML = `${icon('stop')}<span>${tr("Close console")}</span>`;
+    $('#embedded-console-status').textContent = tr("Connecting…");
+    $('#console-resizer').addEventListener('pointerdown', (event) => {
+      const consoleBox = $('#embedded-console');
+      const resizer = event.currentTarget;
+      const startY = event.clientY;
+      const startHeight = consoleBox.getBoundingClientRect().height;
+      resizer.setPointerCapture(event.pointerId);
+      const move = (moveEvent) => {
+        const limit = Math.max(360, window.innerHeight * 0.9);
+        consoleBox.style.height = `${Math.min(limit, Math.max(360, startHeight + moveEvent.clientY - startY))}px`;
+      };
+      const done = () => {
+        resizer.removeEventListener('pointermove', move);
+        resizer.removeEventListener('pointerup', done);
+        resizer.removeEventListener('pointercancel', done);
+      };
+      resizer.addEventListener('pointermove', move);
+      resizer.addEventListener('pointerup', done);
+      resizer.addEventListener('pointercancel', done);
+    });
+    connectEmbeddedConsole(state.detail.vmid);
+  });
+}
 // ---------- remote access (Tailscale) ---------------------------------------
 async function renderRemote(body) {
   const vmid = state.selected;
-  if (!body.querySelector('.ts')) body.innerHTML = '<p class="muted">Checking Tailscale…</p>';
+  if (!body.querySelector('.ts')) body.innerHTML = `<p class="muted">${tr("Checking Tailscale…")}</p>`;
   let ts;
   try { ts = await api(`/api/vms/${vmid}/tailscale`); } catch (err) { body.innerHTML = ''; return fail(err); }
   if (vmid !== state.selected || state.tab !== 'remote' || state.view !== 'server') return;
@@ -526,10 +744,10 @@ async function renderRemote(body) {
   if (ts.state === 'installing' || ts.state === 'disconnecting') {
     body.innerHTML = `
       <div class="ts">
-        <p class="progress-step"><span class="spinner" aria-hidden="true"></span>${esc(ts.progress ?? 'Working')}…</p>
+        <p class="progress-step"><span class="spinner" aria-hidden="true"></span>${esc(ts.progress ?? tr("Working"))}…</p>
         <p class="muted">${ts.state === 'installing'
-          ? 'Tailscale is being installed and connected inside the server. This usually takes one to five minutes.'
-          : 'The server is leaving your tailnet.'}</p>
+          ? tr("Tailscale is being installed and connected inside the server. This usually takes one to five minutes.")
+          : tr("The server is leaving your tailnet.")}</p>
       </div>`;
     clearTimeout(state.tsTimer);
     state.tsTimer = setTimeout(() => { if (state.tab === 'remote') renderRemote($('#tab-body')); }, 4000);
@@ -538,73 +756,69 @@ async function renderRemote(body) {
 
   if (ts.state === 'connected') {
     const live = ts.live;
-    const online = live?.online && live?.backend === 'Running';
+    const online = live?.online && live?.backend === tr("Running");
     body.innerHTML = `
       <div class="ts">
         <dl class="specs cols-3">
           <div><dt>Tailscale</dt><dd><span class="pill ${online ? 'pill-running' : ''}">${live
-            ? (online ? 'Connected' : esc(live.backend === 'NeedsLogin' ? 'Signed out' : 'Offline'))
-            : (vm.status === 'running' ? 'Status unknown' : 'Server stopped')}</span></dd></div>
-          <div><dt>Tailscale address</dt><dd class="mono">${esc(live?.ip ?? ts.ip ?? '–')}</dd></div>
-          <div><dt>Name in your tailnet</dt><dd class="mono">${esc(live?.name ?? ts.hostname ?? '–')}</dd></div>
-          <div class="wide"><dt>Mode</dt><dd>${ts.mode === 'gateway'
+            ? (online ? tr("Connected") : esc(live.backend === 'NeedsLogin' ? tr("Signed out") : tr("Offline")))
+            : (vm.status === 'running' ? tr("Status unknown") : tr("Server stopped"))}</span></dd></div>
+          <div><dt>${tr("Tailscale address")}</dt><dd class="mono">${esc(live?.ip ?? ts.ip ?? '–')}</dd></div>
+          <div><dt>${tr("Name in your tailnet")}</dt><dd class="mono">${esc(live?.name ?? ts.hostname ?? '–')}</dd></div>
+          <div class="wide"><dt>${tr("Mode")}</dt><dd>${ts.mode === 'gateway'
             ? `Gateway to your private network <span class="mono">${esc(ts.subnet ?? '')}</span>`
-            : 'Just this server'}</dd></div>
+            : tr("Just this server")}</dd></div>
         </dl>
         ${ts.mode === 'gateway' && ts.routeApproved === false ? `
           <div class="notice warn">
-            <p><strong>One step left:</strong> approve the route <span class="mono">${esc(ts.subnet)}</span> in your
-              Tailscale admin console. Open <em>Machines</em>, choose <span class="mono">${esc(ts.hostname)}</span>,
-              then <em>Edit route settings</em> and turn the route on.</p>
+            <p><strong>${tr("One step left:")}</strong> ${tr("approve the route")} <span class="mono">${esc(ts.subnet)}</span> ${tr("in your Tailscale admin console. Open")} <em>${tr("Machines")}</em>${tr(", choose")} <span class="mono">${esc(ts.hostname)}</span>${tr(", then")} <em>${tr("Edit route settings")}</em> ${tr("and turn the route on.")}</p>
           </div>` : ''}
         <p class="muted ts-howto">${ts.mode === 'gateway'
-          ? 'With Tailscale running on your device, all your servers in the private network are reachable at their private addresses.'
-          : 'With Tailscale running on your device, reach this server by its Tailscale address or name, for example with Remote Desktop or SSH.'}</p>
+          ? tr("With Tailscale running on your device, all your servers in the private network are reachable at their private addresses.")
+          : tr("With Tailscale running on your device, reach this server by its Tailscale address or name, for example with Remote Desktop or SSH.")}</p>
         <div class="row">
-          <button class="btn danger" data-ts-disconnect ${vm.status === 'running' ? '' : 'disabled'}>${icon('logout')}<span>Disconnect from Tailscale</span></button>
+          <button class="btn danger" data-ts-disconnect ${vm.status === 'running' ? '' : 'disabled'}>${icon('logout')}<span>${tr("Disconnect from Tailscale")}</span></button>
         </div>
       </div>`;
     return;
   }
 
   // none or failed: the connect form
-  const blocked = !ts.running ? 'Start the server to connect it to Tailscale.'
-    : !ts.agentConfigured ? 'The QEMU guest agent must be installed in the server and enabled in its options. Ask your provider if you are unsure.'
+  const blocked = !ts.running ? tr("Start the server to connect it to Tailscale.")
+    : !ts.agentConfigured ? tr("The QEMU guest agent must be installed in the server and enabled in its options. Ask your provider if you are unsure.")
     : '';
   const defaultName = (vm.name || `server-${vm.vmid}`).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
   body.innerHTML = `
     <div class="ts">
-      <h2 class="h2">Connect with Tailscale</h2>
-      <p class="muted ts-lede">Use your own Tailscale account to reach ${esc(vm.name)} from your laptop or phone.
-        This works in addition to the VPN of your provider.</p>
+      <h2 class="h2">${tr("Connect with Tailscale")}</h2>
+      <p class="muted ts-lede">${tr("Use your own Tailscale account to reach {0} from your laptop or phone. This works in addition to the VPN of your provider.", {0: esc(vm.name)})}</p>
       ${ts.state === 'failed' && ts.error ? `<p class="error-box">${esc(ts.error)}</p>` : ''}
       ${blocked ? `<div class="notice warn"><p>${esc(blocked)}</p></div>` : ''}
       <form id="ts-form" class="ts-form" novalidate>
-        <div class="choices" role="radiogroup" aria-label="What to connect">
+        <div class="choices" role="radiogroup" aria-label="${tr("What to connect")}">
           <label class="choice">
             <input type="radio" name="mode" value="server" checked>
-            <span><strong>Just this server</strong>
-            <span class="muted">Reach this server by its Tailscale name or address.</span></span>
+            <span><strong>${tr("Just this server")}</strong>
+            <span class="muted">${tr("Reach this server by its Tailscale name or address.")}</span></span>
           </label>
           <label class="choice">
             <input type="radio" name="mode" value="gateway" ${ts.gatewayPossible ? '' : 'disabled'}>
-            <span><strong>Gateway to my private network</strong>
+            <span><strong>${tr("Gateway to my private network")}</strong>
             <span class="muted">${ts.gatewayPossible
-              ? `Reach all your servers in ${esc(ts.subnet)} through this server.`
-              : 'Needs a Linux server in your private network.'}</span></span>
+              ? tr("Reach all your servers in {0} through this server.", {0: esc(ts.subnet)})
+              : tr("Needs a Linux server in your private network.")}</span></span>
           </label>
         </div>
-        <label>Auth key
+        <label>${tr("Auth key")}
           <input name="authKey" type="password" required autocomplete="off" spellcheck="false" placeholder="tskey-auth-…">
-          <span class="hint">Create one in your Tailscale admin console under Settings, Keys. Don't use an
-            ephemeral key: the server would disappear from your tailnet whenever it's offline.</span>
+          <span class="hint">${tr("Create one in your Tailscale admin console under Settings, Keys. Don't use an ephemeral key: the server would disappear from your tailnet whenever it's offline.")}</span>
         </label>
-        <label>Name in your tailnet
+        <label>${tr("Name in your tailnet")}
           <input name="hostname" required maxlength="63" pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?" value="${esc(defaultName)}">
         </label>
         <p id="ts-error" class="form-error" role="alert"></p>
         <div class="row">
-          <button class="btn primary" ${blocked ? 'disabled' : ''}>${icon('link')}<span>Connect to Tailscale</span></button>
+          <button class="btn primary" ${blocked ? 'disabled' : ''}>${icon('link')}<span>${tr("Connect to Tailscale")}</span></button>
         </div>
       </form>
     </div>`;
@@ -629,7 +843,7 @@ $('#detail').addEventListener('submit', async (e) => {
       },
     });
     form.authKey.value = '';
-    toast('Connecting to Tailscale');
+    toast(tr("Connecting to Tailscale"));
     renderRemote($('#tab-body'));
   } catch (ex) {
     err.textContent = ex.message;
@@ -640,16 +854,16 @@ $('#detail').addEventListener('submit', async (e) => {
 $('#detail').addEventListener('click', async (e) => {
   const t = e.target.closest('[data-ts-disconnect]');
   if (!t) return;
-  if (!(await confirmAction('Disconnect this server from your tailnet? Devices can then no longer reach it through Tailscale.', 'Disconnect'))) return;
+  if (!(await confirmAction(tr("Disconnect this server from your tailnet? Devices can then no longer reach it through Tailscale."), tr("Disconnect")))) return;
   try {
     const r = await api(`/api/vms/${state.selected}/tailscale`, { method: 'DELETE' });
     if (r.removedFromTailnet) {
-      toast('Disconnected from Tailscale');
+      toast(tr("Disconnected from Tailscale"));
     } else if (r.removedFromTailnet === null) {
-      toast(`Disconnected. If “${r.hostname}” still appears under Machines in your Tailscale admin console, remove it there.`, 'warn');
+      toast(tr("Disconnected. If “{0}” still appears under Machines in your Tailscale admin console, remove it there.", {0: r.hostname}), 'warn');
     } else {
       // Only the server side could be reset; the device is still listed in the tailnet.
-      toast(`Disconnected. Also remove “${r.hostname}” under Machines in your Tailscale admin console; it stays listed there as offline.`, 'warn');
+      toast(tr("Disconnected. Also remove “{0}” under Machines in your Tailscale admin console; it stays listed there as offline.", {0: r.hostname}), 'warn');
     }
     renderRemote($('#tab-body'));
   } catch (err) { fail(err); }
@@ -657,14 +871,14 @@ $('#detail').addEventListener('click', async (e) => {
 
 // ---------- actions --------------------------------------------------------
 const POWER_CONFIRM = {
-  reboot: ['Restart this server? Running programs will be closed.', 'Restart'],
-  shutdown: ['Shut down this server?', 'Shut down'],
-  stop: ['Force stop cuts power immediately, like pulling the plug. Unsaved data may be lost.', 'Force stop'],
+  reboot: [tr("Restart this server? Running programs will be closed."), tr("Restart")],
+  shutdown: [tr("Shut down this server?"), tr("Shut down")],
+  stop: [tr("Force stop cuts power immediately, like pulling the plug. Unsaved data may be lost."), tr("Force stop")],
 };
 const DONE_TEXT = {
-  power_start: 'Server started', power_shutdown: 'Server shut down', power_reboot: 'Server restarted',
-  power_stop: 'Server stopped', snapshot_create: 'Snapshot taken', snapshot_rollback: 'Rolled back to snapshot',
-  snapshot_delete: 'Snapshot deleted',
+  power_start: tr("Server started"), power_shutdown: tr("Server shut down"), power_reboot: tr("Server restarted"),
+  power_stop: tr("Server stopped"), snapshot_create: tr("Snapshot taken"), snapshot_rollback: tr("Rolled back to snapshot"),
+  snapshot_delete: tr("Snapshot deleted"),
 };
 
 async function runTask(vmid, request) {
@@ -677,8 +891,8 @@ async function runTask(vmid, request) {
       await new Promise((r) => setTimeout(r, 1500));
       const s = await api(`/api/tasks/${encodeURIComponent(task)}`);
       if (s.done) {
-        if (s.ok) toast(DONE_TEXT[s.action] ?? 'Done');
-        else toast(`Task failed: ${s.message}`, 'error');
+        if (s.ok) toast(DONE_TEXT[s.action] ?? tr("Done"));
+        else toast(tr("Task failed: {0}", {0: s.message}), 'error');
         break;
       }
     }
@@ -714,14 +928,14 @@ $('#detail').addEventListener('click', async (e) => {
 
   if (t.dataset.rollback) {
     const name = t.dataset.rollback;
-    if (!(await confirmAction(`Roll back to "${name}"? Everything changed since that snapshot will be lost.`, 'Roll back'))) return;
+    if (!(await confirmAction(tr("Roll back to \"{0}\"? Everything changed since that snapshot will be lost.", {0: name}), tr("Roll back")))) return;
     runTask(vmid, () => api(`/api/vms/${vmid}/snapshots/${encodeURIComponent(name)}/rollback`, { method: 'POST' }))
       .then(() => { if (state.tab === 'snapshots') renderTab(); });
   }
 
   if (t.dataset.delsnap) {
     const name = t.dataset.delsnap;
-    if (!(await confirmAction(`Delete snapshot "${name}"? This can't be undone.`, 'Delete'))) return;
+    if (!(await confirmAction(tr("Delete snapshot \"{0}\"? This can't be undone.", {0: name}), tr("Delete")))) return;
     runTask(vmid, () => api(`/api/vms/${vmid}/snapshots/${encodeURIComponent(name)}`, { method: 'DELETE' }))
       .then(() => { if (state.tab === 'snapshots') renderTab(); });
   }
@@ -745,6 +959,37 @@ $('#detail').addEventListener('submit', (e) => {
     .then(() => { if (state.tab === 'snapshots') renderTab(); });
 });
 
+$('#detail').addEventListener('click', async (e) => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  if (button.hasAttribute('data-open-account-keys')) { openAccount(); return; }
+  if (button.dataset.sshKey) {
+    const keyId = Number(button.dataset.sshKey);
+    const action = button.dataset.action;
+    if (action === 'remove' && !(await confirmAction(tr("Remove this SSH key from the server?"), tr("Remove")))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/vms/${state.selected}/ssh-keys/${keyId}`, { method: action === 'install' ? 'POST' : 'DELETE' });
+      toast(action === 'install' ? tr("SSH key installed") : tr("SSH key removed"));
+      renderSshAccess($('#tab-body'));
+    } catch (err) { fail(err); button.disabled = false; }
+    return;
+  }
+  if (button.dataset.sshPassword) {
+    const disabled = button.dataset.sshPassword === 'disable';
+    const message = disabled
+      ? tr("Disable password sign-in for this user? First confirm that you can open a separate SSH session with an installed key.")
+      : tr("Enable password sign-in for this user?");
+    if (!(await confirmAction(message, disabled ? tr("Disable password") : tr("Enable password")))) return;
+    button.disabled = true;
+    try {
+      await api(`/api/vms/${state.selected}/ssh-password`, { method: 'PUT', body: { disabled } });
+      toast(disabled ? tr("SSH password access disabled") : tr("SSH password access enabled"));
+      renderSshAccess($('#tab-body'));
+    } catch (err) { fail(err); button.disabled = false; }
+  }
+});
+
 // ---------- create a server --------------------------------------------------
 const MEMORY_STEPS_MB = [512, 1024, 2048, 3072, 4096, 6144, 8192, 12288, 16384, 24576, 32768, 49152, 65536, 98304, 131072];
 
@@ -762,7 +1007,7 @@ async function openCreate() {
   state.view = 'create';
   history.replaceState(null, '', '#new');
   renderList();
-  $('#detail').innerHTML = '<div class="detail-inner"><p class="muted">Loading…</p></div>';
+  $('#detail').innerHTML = `<div class="detail-inner"><p class="muted">${tr("Loading…")}</p></div>`;
   try {
     const [account, templates] = await Promise.all([api('/api/account'), api('/api/templates')]);
     state.account = account;
@@ -778,18 +1023,17 @@ function renderCreate() {
   const minDisk = Math.min(...state.templates.map((t) => t.minDiskGb));
 
   const blockers = [];
-  if (left.servers < 1) blockers.push(`you already have ${limits.servers} of ${limits.servers} servers`);
+  if (left.servers < 1) blockers.push(tr("you already have {0} of {1} servers", {0: limits.servers, 1: limits.servers}));
   if (left.cores < 1) blockers.push('all CPU cores in your plan are in use');
   if (left.memoryMb < 512) blockers.push('less than 0.5 GB memory is left in your plan');
-  if (state.templates.length && left.diskGb < minDisk) blockers.push(`less disk space is left (${left.diskGb} GB) than the smallest image needs`);
+  if (state.templates.length && left.diskGb < minDisk) blockers.push(tr("less disk space is left ({0} GB) than the smallest image needs", {0: left.diskGb}));
 
   const head = `
-    <div class="detail-head"><div><h1>New server</h1>
-      <p class="muted plan-line">Left in your plan: ${Math.max(0, left.servers)} of ${limits.servers} servers,
-        ${Math.max(0, left.cores)} CPU cores, ${gb(Math.max(0, left.memoryMb))} memory, ${Math.max(0, left.diskGb)} GB disk.</p>
+    <div class="detail-head"><div><h1>${tr("New server")}</h1>
+      <p class="muted plan-line">${tr("Left in your plan: {0} of {1} servers, {2} CPU cores, {3} memory, {4} GB disk.", {0: Math.max(0, left.servers), 1: limits.servers, 2: Math.max(0, left.cores), 3: gb(Math.max(0, left.memoryMb)), 4: Math.max(0, left.diskGb)})}</p>
       ${state.account.networksEnabled ? `<p class="muted plan-line">${state.account.network
-        ? `New servers join your private network <span class="mono">${esc(state.account.network.subnet)}</span> with internet access.`
-        : 'Your servers get their own private network with internet access. It is set up with your first server.'}</p>` : ''}
+        ? `New servers join your private network <span class="mono">${esc(state.account.network.subnet)}</span> ${tr("with internet access.")}`
+        : tr("Your servers get their own private network with internet access. It is set up with your first server.")}</p>` : ''}
     </div></div>`;
 
   if (!state.templates.length || blockers.length) {
@@ -797,11 +1041,11 @@ function renderCreate() {
       <div class="detail-inner">${head}
         <div class="pending">
           <p>${state.templates.length
-            ? `You can't create another server right now: ${esc(blockers.join('; '))}.`
-            : 'No images are available to create servers from yet.'}</p>
+            ? tr("You can't create another server right now: {0}.", {0: esc(blockers.join('; '))})
+            : tr("No images are available to create servers from yet.")}</p>
           <p class="muted">${state.templates.length
-            ? 'Delete a server you no longer need, or contact support to upgrade your plan.'
-            : 'Contact support.'}</p>
+            ? tr("Delete a server you no longer need, or contact support to upgrade your plan.")
+            : tr("Contact support.")}</p>
         </div>
       </div>`;
     return;
@@ -815,30 +1059,30 @@ function renderCreate() {
     <div class="detail-inner">${head}
       <form id="create-form" class="create-form" novalidate>
         <fieldset>
-          <legend>Image</legend>
+          <legend>${tr("Image")}</legend>
           <div class="choices">
             ${state.templates.map((t) => `
               <label class="choice">
                 <input type="radio" name="templateId" value="${t.id}" ${t === first ? 'checked' : ''}
                        ${t.minDiskGb > left.diskGb ? 'disabled' : ''}>
                 <span><strong>${esc(t.name)}</strong>
-                <span class="muted">Needs at least ${t.minDiskGb} GB disk</span></span>
+                <span class="muted">${tr("Needs at least {4} GB disk", {4: t.minDiskGb})}</span></span>
               </label>`).join('')}
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>Size</legend>
+          <legend>${tr("Size")}</legend>
           <div class="grid-3">
-            <label>CPU cores
+            <label>${tr("CPU cores")}
               <input name="cores" type="number" min="1" max="${left.cores}" value="${Math.min(2, left.cores)}" required>
             </label>
-            <label>Memory
+            <label>${tr("Memory")}
               <select name="memoryMb">
                 ${memOptions.map((m) => `<option value="${m}" ${m === defaultMem ? 'selected' : ''}>${gb(m)}</option>`).join('')}
               </select>
             </label>
-            <label>Disk (GB)
+            <label>${tr("Disk (GB)")}
               <input name="diskGb" type="number" min="${first.minDiskGb}" max="${left.diskGb}"
                      value="${Math.min(Math.max(first.minDiskGb, 20), left.diskGb)}" required>
             </label>
@@ -846,40 +1090,40 @@ function renderCreate() {
         </fieldset>
 
         <fieldset>
-          <legend>Name and sign-in</legend>
+          <legend>${tr("Name and sign-in")}</legend>
           <div class="grid-2">
-            <label>Hostname
+            <label>${tr("Hostname")}
               <input name="hostname" required maxlength="63" pattern="[a-z0-9]([a-z0-9\\-]*[a-z0-9])?"
                      placeholder="web01" autocomplete="off">
-              <span class="hint" id="hostname-hint">Lowercase letters, numbers and hyphens.</span>
+              <span class="hint" id="hostname-hint">${tr("Lowercase letters, numbers and hyphens.")}</span>
             </label>
-            <label data-os="linux">Username
+            <label data-os="linux">${tr("Username")}
               <input name="username" required maxlength="32" pattern="[a-z_][a-z0-9_\\-]*"
                      value="${esc(first.setup === 'windows' ? 'admin' : (first.defaultUser || 'admin'))}" autocomplete="off">
             </label>
             <div data-os="windows" class="fixed-user">
-              <span class="label">User</span>
+              <span class="label">${tr("User")}</span>
               <span class="mono" id="windows-user"></span>
             </div>
           </div>
-          <label>Password
+          <label>${tr("Password")}
             <span class="with-button">
               <input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password">
-              <button type="button" class="btn" data-generate>Generate</button>
+              <button type="button" class="btn" data-generate>${tr("Generate")}</button>
             </span>
-            <span class="hint" data-os="linux">At least 12 characters. Leave empty if you only want to sign in with an SSH key.</span>
-            <span class="hint" data-os="windows">At least 12 characters with three of: lowercase, uppercase, numbers, symbols.</span>
+            <span class="hint" data-os="linux">${tr("At least 12 characters. Leave empty if you only want to sign in with an SSH key.")}</span>
+            <span class="hint" data-os="windows">${tr("At least 12 characters with three of: lowercase, uppercase, numbers, symbols.")}</span>
           </label>
-          <label data-os="linux">SSH public keys
+          <label data-os="linux">${tr("SSH public keys")}
             <textarea name="sshKeys" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea>
-            <span class="hint">Optional. One key per line.</span>
+            <span class="hint">${tr("Optional. One key per line.")}</span>
           </label>
         </fieldset>
 
         <p id="create-error" class="form-error" role="alert"></p>
         <div class="row">
-          <button class="btn primary" id="create-submit">Create server</button>
-          <button type="button" class="btn ghost" data-cancel-create>Cancel</button>
+          <button class="btn primary" id="create-submit">${tr("Create server")}</button>
+          <button type="button" class="btn ghost" data-cancel-create>${tr("Cancel")}</button>
         </div>
       </form>
     </div>`;
@@ -901,8 +1145,8 @@ function applyTemplateMode(form, tpl) {
   if (form.hostname) {
     form.hostname.maxLength = windows ? 15 : 63;
     $('#hostname-hint').textContent = windows
-      ? 'Lowercase letters, numbers and hyphens, at most 15 characters.'
-      : 'Lowercase letters, numbers and hyphens.';
+      ? tr("Lowercase letters, numbers and hyphens, at most 15 characters.")
+      : tr("Lowercase letters, numbers and hyphens.");
   }
   form.querySelector('#windows-user').textContent = windows ? tpl.defaultUser : '';
 }
@@ -919,9 +1163,9 @@ function onTemplateChange(form) {
 
 // ---------- Windows updates --------------------------------------------------
 const UPDATE_STEPS = {
-  starting: 'Starting…', searching: 'Searching for updates…', downloading: 'Downloading updates…',
-  installing: 'Installing updates…', restarting: 'Restarting to finish the updates…',
-  'restart-required': 'Restart required', done: 'Finished', failed: 'Failed',
+  starting: tr("Starting…"), searching: tr("Searching for updates…"), downloading: tr("Downloading updates…"),
+  installing: tr("Installing updates…"), restarting: tr("Restarting to finish the updates…"),
+  'restart-required': tr("Restart required"), done: tr("Finished"), failed: tr("Failed"),
 };
 const ACTIVE_UPDATE = ['starting', 'searching', 'downloading', 'installing', 'restarting', 'restart-required'];
 
@@ -932,7 +1176,7 @@ function updateList(items) {
 
 async function renderUpdates(body) {
   const vmid = state.selected;
-  if (!body.querySelector('.updates')) body.innerHTML = '<p class="muted">Checking…</p>';
+  if (!body.querySelector('.updates')) body.innerHTML = `<p class="muted">${tr("Checking…")}</p>`;
   let info;
   try { info = await api(`/api/vms/${vmid}/updates`); } catch (err) { body.innerHTML = ''; return fail(err); }
   if (vmid !== state.selected || state.tab !== 'updates' || state.view !== 'server') return;
@@ -942,8 +1186,8 @@ async function renderUpdates(body) {
 
   if (!info.available) {
     body.innerHTML = `<div class="updates"><p class="muted">${info.enabled
-      ? 'Updates through the panel are available for Windows servers.'
-      : 'Installing Windows updates through the panel is switched off by your provider.'}</p></div>`;
+      ? tr("Updates through the panel are available for Windows servers.")
+      : tr("Installing Windows updates through the panel is switched off by your provider.")}</p></div>`;
     return;
   }
 
@@ -952,16 +1196,16 @@ async function renderUpdates(body) {
     const counting = ['downloading', 'installing'].includes(r.state) && r.total;
     body.innerHTML = `
       <div class="updates">
-        <p class="progress-step">${r.state === 'restart-required' ? icon('restart') : '<span class="spinner" aria-hidden="true"></span>'}
-          ${esc(UPDATE_STEPS[r.state])}${r.round > 1 && ['searching', 'downloading', 'installing'].includes(r.state) ? ` <span class="muted">(round ${esc(r.round)})</span>` : ''}</p>
+        <p class="progress-step">${r.state === 'restart-required' ? icon('restart') : `<span class="spinner" aria-hidden="true"></span>`}
+          ${esc(UPDATE_STEPS[r.state])}${r.round > 1 && ['searching', 'downloading', 'installing'].includes(r.state) ? ` <span class="muted">${tr("(round {0})", {0: esc(r.round)})}</span>` : ''}</p>
         ${counting ? `<div class="bar update-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
           <p class="muted small">${esc(r.message ?? '')}</p>` : r.message && r.state !== 'restart-required' ? `<p class="muted small">${esc(r.message)}</p>` : ''}
         ${r.state === 'restart-required' ? `
           <div class="notice warn update-restart">
-            <p>Windows needs a restart to finish installing. The panel continues automatically after the restart.</p>
-            <button class="btn" data-power="reboot">${icon('restart')}<span>Restart now</span></button>
-          </div>` : `<p class="muted small">This can take 30 minutes or more. You can leave this page; the updates continue${r.autoRestart ? ', and the server restarts by itself when needed' : ''}.</p>`}
-        ${r.installed?.length ? `<details class="update-details"><summary>Installed so far (${r.installed.length})</summary>${updateList(r.installed)}</details>` : ''}
+            <p>${tr("Windows needs a restart to finish installing. The panel continues automatically after the restart.")}</p>
+            <button class="btn" data-power="reboot">${icon('restart')}<span>${tr("Restart now")}</span></button>
+          </div>` : `<p class="muted small">${tr("This can take 30 minutes or more. You can leave this page; the updates continue{0}.", {0: r.autoRestart ? ', and the server restarts by itself when needed' : ''})}</p>`}
+        ${r.installed?.length ? `<details class="update-details"><summary>${tr("Installed so far ({0})", {0: r.installed.length})}</summary>${updateList(r.installed)}</details>` : ''}
       </div>`;
     state.updTimer = setTimeout(() => { if (state.tab === 'updates') renderUpdates($('#tab-body')); }, 4000);
     return;
@@ -969,33 +1213,33 @@ async function renderUpdates(body) {
 
   const last = r ? `
     <div class="notice ${r.state === 'failed' ? 'warn' : ''} update-last">
-      <p><strong>Last run ${esc(new Date(`${(r.finishedAt || r.startedAt).replace(' ', 'T')}Z`).toLocaleString())}:</strong>
-        ${r.state === 'failed' ? esc(r.error || 'Windows Update failed.')
-          : r.installed.length ? `${r.installed.length} update${r.installed.length === 1 ? '' : 's'} installed.` : 'Windows was already up to date.'}
-        ${r.failed?.length ? ` ${r.failed.length} could not be installed.` : ''}
+      <p><strong>${tr("Last run {1}:", {1: esc(new Date(`${(r.finishedAt || r.startedAt).replace(' ', 'T')}Z`).toLocaleString(getLocale()))})}</strong>
+        ${r.state === 'failed' ? esc(r.error || tr("Windows Update failed."))
+          : r.installed.length ? tr(r.installed.length === 1 ? '1 update installed.' : '{0} updates installed.', {0: r.installed.length}) : tr("Windows was already up to date.")}
+        ${r.failed?.length ? tr("{0} could not be installed.", {0: r.failed.length}) : ''}
         ${r.snapshot ? ` Snapshot before updating: <span class="mono">${esc(r.snapshot)}</span>.` : ''}</p>
-      ${r.installed.length || r.failed?.length ? `<details class="update-details"><summary>Details</summary>${updateList(r.installed)}${r.failed?.length ? `<p class="small warn-text">Not installed:</p>${updateList(r.failed)}` : ''}</details>` : ''}
+      ${r.installed.length || r.failed?.length ? `<details class="update-details"><summary>${tr("Details")}</summary>${updateList(r.installed)}${r.failed?.length ? `<p class="small warn-text">${tr("Not installed:")}</p>${updateList(r.failed)}` : ''}</details>` : ''}
     </div>` : '';
   const running = vm.status === 'running';
   body.innerHTML = `
     <div class="updates">
-      <h2 class="h2">Windows updates</h2>
-      <p class="muted updates-lede">Install the latest updates from Microsoft. Feature upgrades to a new Windows version and preview updates are never installed.</p>
+      <h2 class="h2">${tr("Windows updates")}</h2>
+      <p class="muted updates-lede">${tr("Install the latest updates from Microsoft. Feature upgrades to a new Windows version and preview updates are never installed.")}</p>
       ${last}
-      ${running ? '' : '<div class="notice warn"><p>Start the server to install updates.</p></div>'}
+      ${running ? '' : `<div class="notice warn"><p>${tr("Start the server to install updates.")}</p></div>`}
       <form id="update-form" class="update-form">
-        <div class="choices" role="radiogroup" aria-label="Which updates">
+        <div class="choices" role="radiogroup" aria-label="${tr("Which updates")}">
           <label class="choice"><input type="radio" name="scope" value="security" checked>
-            <span><strong>Security and critical updates</strong><span class="muted">Recommended. Includes the monthly cumulative update and Defender updates.</span></span></label>
+            <span><strong>${tr("Security and critical updates")}</strong><span class="muted">${tr("Recommended. Includes the monthly cumulative update and Defender updates.")}</span></span></label>
           <label class="choice"><input type="radio" name="scope" value="all">
-            <span><strong>All quality updates</strong><span class="muted">Also optional updates such as .NET improvements.</span></span></label>
+            <span><strong>${tr("All quality updates")}</strong><span class="muted">${tr("Also optional updates such as .NET improvements.")}</span></span></label>
         </div>
         <label class="check"><input type="checkbox" name="snapshot" checked>
-          <span>Take a snapshot first <span class="muted">If an update causes problems, roll back to it under Snapshots.</span></span></label>
+          <span>${tr("Take a snapshot first")} <span class="muted">${tr("If an update causes problems, roll back to it under Snapshots.")}</span></span></label>
         <label class="check"><input type="checkbox" name="autoRestart" checked>
-          <span>Restart automatically when needed <span class="muted">Otherwise the panel asks you to restart, and continues afterwards.</span></span></label>
+          <span>${tr("Restart automatically when needed")} <span class="muted">${tr("Otherwise the panel asks you to restart, and continues afterwards.")}</span></span></label>
         <div class="row">
-          <button class="btn primary" ${running ? '' : 'disabled'}>${icon('download')}<span>Install updates</span></button>
+          <button class="btn primary" ${running ? '' : 'disabled'}>${icon('download')}<span>${tr("Install updates")}</span></button>
         </div>
       </form>
     </div>`;
@@ -1012,21 +1256,21 @@ $('#detail').addEventListener('submit', async (e) => {
       method: 'POST',
       body: { scope: f.scope.value, snapshot: f.snapshot.checked, autoRestart: f.autoRestart.checked },
     });
-    toast('Installing Windows updates');
+    toast(tr("Installing Windows updates"));
     renderUpdates($('#tab-body'));
   } catch (err) { fail(err); b.disabled = false; }
 });
 
 // ---------- expiry -----------------------------------------------------------
-const fmtDay = (iso) => new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const fmtDay = (iso) => new Date(iso).toLocaleDateString(getLocale(), { day: 'numeric', month: 'long', year: 'numeric' });
 const daysLeft = (iso) => Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000));
 
 /** Short badge for lists: "Expires in 5 days" / "Expired". */
 function expiryBadge(e) {
   if (!e) return '';
-  if (e.expired) return '<span class="tag warn">Expired</span>';
+  if (e.expired) return `<span class="tag warn">${tr("Expired")}</span>`;
   const d = daysLeft(e.expiresAt);
-  return d <= 14 ? `<span class="tag ${d <= 3 ? 'warn' : ''}">Expires in ${d} day${d === 1 ? '' : 's'}</span>` : '';
+  return d <= 14 ? `<span class="tag ${d <= 3 ? 'warn' : ''}">${tr("Expires in {1} day{2}", {1: d, 2: d === 1 ? '' : 's'})}</span>` : '';
 }
 
 /** Banner on the server page. */
@@ -1034,21 +1278,21 @@ function expiryBanner(vm) {
   const e = vm.expiry;
   if (!e) return '';
   const extend = e.canExtend
-    ? `<button class="btn" data-extend>${icon('clock')}<span>Extend by ${e.extendDays} days</span></button>` : '';
+    ? `<button class="btn" data-extend>${icon('clock')}<span>${tr("Extend by {1} days", {1: e.extendDays})}</span></button>` : '';
   if (e.expired) {
     return `
       <div class="notice warn expiry-banner">
-        <p><strong>This server expired on ${esc(fmtDay(e.expiredAt))} and was stopped.</strong>
-          ${e.deleteAt ? `It will be deleted with all its data on <strong>${esc(fmtDay(e.deleteAt))}</strong>.` : 'Its data is kept until your provider decides.'}
-          ${e.canExtend ? '' : 'Contact your provider if you still need it.'}</p>
+        <p><strong>${tr("This server expired on {0} and was stopped.", {0: esc(fmtDay(e.expiredAt))})}</strong>
+          ${e.deleteAt ? `It will be deleted with all its data on <strong>${esc(fmtDay(e.deleteAt))}</strong>.` : tr("Its data is kept until your provider decides.")}
+          ${e.canExtend ? '' : tr("Contact your provider if you still need it.")}</p>
         ${extend}
       </div>`;
   }
   const d = daysLeft(e.expiresAt);
   return `
     <div class="notice ${d <= 7 ? 'warn' : ''} expiry-banner">
-      <p>${icon('clock', { size: 16 })} This server expires on <strong>${esc(fmtDay(e.expiresAt))}</strong>
-        (in ${d} day${d === 1 ? '' : 's'}). It is then stopped${e.canExtend ? '' : '; contact your provider to extend it'}.</p>
+      <p>${tr("{1} This server expires on", {1: icon('clock', { size: 16 })})} <strong>${esc(fmtDay(e.expiresAt))}</strong>
+        ${tr("(in {3} day{4}). It is then stopped{5}.", {3: d, 4: d === 1 ? '' : 's', 5: e.canExtend ? '' : '; contact your provider to extend it'})}</p>
       ${extend}
     </div>`;
 }
@@ -1056,10 +1300,10 @@ function expiryBanner(vm) {
 async function extendExpiry() {
   const vm = state.detail;
   if (!vm?.expiry) return;
-  if (!(await confirmAction(`Extend ${vm.name} by ${vm.expiry.extendDays} days? You can do this once; after that, contact your provider.`, 'Extend'))) return;
+  if (!(await confirmAction(tr("Extend {0} by {1} days? You can do this once; after that, contact your provider.", {0: vm.name, 1: vm.expiry.extendDays}), tr("Extend")))) return;
   try {
     const r = await api(`/api/vms/${vm.vmid}/extend`, { method: 'POST' });
-    toast(`${vm.name} now expires on ${fmtDay(r.expiresAt)}`);
+    toast(tr("{0} now expires on {1}", {0: vm.name, 1: fmtDay(r.expiresAt)}));
     await loadList();
     select(vm.vmid);
   } catch (err) { fail(err); }
@@ -1070,7 +1314,7 @@ async function openResize() {
   const vm = state.detail;
   if (!vm) return;
   state.view = 'resize';
-  $('#detail').innerHTML = '<div class="detail-inner"><p class="muted">Loading…</p></div>';
+  $('#detail').innerHTML = `<div class="detail-inner"><p class="muted">${tr("Loading…")}</p></div>`;
   try {
     state.account = await api('/api/account'); // fresh plan usage
     if (state.view === 'resize') renderResize(vm);
@@ -1100,43 +1344,41 @@ function renderResize(vm) {
   $('#detail').innerHTML = `
     <div class="detail-inner">
       <button class="link-btn" data-back-to-server>${icon('back', { size: 16 })}<span>${esc(vm.name)}</span></button>
-      <div class="detail-head"><div><h1>Change size of ${esc(vm.name)}</h1>
-        <p class="muted plan-line">Now: ${cur.cores} ${cur.cores === 1 ? 'core' : 'cores'}, ${gb(cur.memoryMb)} memory, ${cur.diskGb} GB disk.
-          Your plan allows this server up to ${max.cores} cores, ${gb(max.memoryMb)} memory and ${max.diskGb} GB disk.</p>
+      <div class="detail-head"><div><h1>${tr("Change size of {2}", {2: esc(vm.name)})}</h1>
+        <p class="muted plan-line">${tr("Now: {3} {4}, {5} memory, {6} GB disk. Your plan allows this server up to {7} cores, {8} memory and {9} GB disk.", {3: cur.cores, 4: cur.cores === 1 ? tr('core') : tr('cores'), 5: gb(cur.memoryMb), 6: cur.diskGb, 7: max.cores, 8: gb(max.memoryMb), 9: max.diskGb})}</p>
       </div></div>
       <form id="resize-form" class="create-form" novalidate>
         <fieldset>
-          <legend>New size</legend>
+          <legend>${tr("New size")}</legend>
           <div class="grid-3">
-            <label>CPU cores
+            <label>${tr("CPU cores")}
               <input name="cores" type="number" min="1" max="${Math.max(max.cores, cur.cores)}" value="${cur.cores}" required>
             </label>
-            <label>Memory
+            <label>${tr("Memory")}
               <select name="memoryMb">
                 ${steps.map((m) => `<option value="${m}" ${m === cur.memoryMb ? 'selected' : ''}>${gb(m)}${m === cur.memoryMb ? ' (now)' : ''}</option>`).join('')}
               </select>
-              ${windows ? '<span class="hint">Windows needs at least 2 GB.</span>' : ''}
+              ${windows ? `<span class="hint">${tr("Windows needs at least 2 GB.")}</span>` : ''}
             </label>
-            <label>Disk (GB)
+            <label>${tr("Disk (GB)")}
               <input name="diskGb" type="number" min="${cur.diskGb}" max="${Math.max(max.diskGb, cur.diskGb)}" value="${cur.diskGb}" required>
-              <span class="hint">Can only grow; this can't be undone.</span>
+              <span class="hint">${tr("Can only grow; this can't be undone.")}</span>
             </label>
           </div>
           ${running ? `
             <label class="check">
               <input type="checkbox" name="restart" checked>
-              <span>Restart the server now
-                <span class="muted">New CPU and memory settings take effect only when the panel restarts the server.
-                  Without this, they wait for the next restart. A larger disk works right away.</span>
+              <span>${tr("Restart the server now")}
+                <span class="muted">${tr("New CPU and memory settings take effect only when the panel restarts the server. Without this, they wait for the next restart. A larger disk works right away.")}</span>
               </span>
-            </label>` : '<p class="muted small">The server is stopped; the new size applies when you start it.</p>'}
-          ${windows ? '<p class="muted small">For Windows, the panel also extends drive C: into the new disk space while the server is running.</p>'
-            : '<p class="muted small">Linux cloud images use new disk space automatically after the next restart.</p>'}
+            </label>` : `<p class="muted small">${tr("The server is stopped; the new size applies when you start it.")}</p>`}
+          ${windows ? `<p class="muted small">${tr("For Windows, the panel also extends drive C: into the new disk space while the server is running.")}</p>`
+            : `<p class="muted small">${tr("Linux cloud images use new disk space automatically after the next restart.")}</p>`}
         </fieldset>
         <p id="resize-error" class="form-error" role="alert"></p>
         <div class="row">
-          <button class="btn primary" id="resize-submit">Apply</button>
-          <button type="button" class="btn ghost" data-back-to-server>Cancel</button>
+          <button class="btn primary" id="resize-submit">${tr("Apply")}</button>
+          <button type="button" class="btn ghost" data-back-to-server>${tr("Cancel")}</button>
         </div>
       </form>
     </div>`;
@@ -1155,19 +1397,19 @@ async function submitResize(form) {
   if (cores !== cur.cores) body.cores = cores;
   if (memoryMb !== cur.memoryMb) body.memoryMb = memoryMb;
   if (diskGb !== cur.diskGb) body.diskGb = diskGb;
-  if (!Object.keys(body).length) { err.textContent = 'Nothing changed.'; return; }
-  if (body.diskGb && !(await confirmAction(`Grow the disk to ${diskGb} GB? Disks can't be made smaller again.`, 'Grow disk'))) return;
+  if (!Object.keys(body).length) { err.textContent = tr("Nothing changed."); return; }
+  if (body.diskGb && !(await confirmAction(tr("Grow the disk to {0} GB? Disks can't be made smaller again.", {0: diskGb}), tr("Grow disk")))) return;
   body.restart = !!form.restart?.checked;
   const button = $('#resize-submit');
   button.disabled = true;
   try {
     const vmid = state.detail.vmid;
     const r = await api(`/api/vms/${vmid}/resize`, { method: 'POST', body });
-    const notes = [r.restartTask ? 'Restarting to apply the new size.' : r.pendingRestart ? 'CPU and memory take effect at the next restart from the panel.' : 'Size changed.'];
+    const notes = [r.restartTask ? tr("Restarting to apply the new size.") : r.pendingRestart ? tr("CPU and memory take effect at the next restart from the panel.") : tr("Size changed.")];
     let kind;
-    if (r.windowsDisk === 'extended') notes.push('Drive C: was extended.');
-    if (r.windowsDisk === 'blocked') { notes.push("Windows can't extend drive C: because another partition (usually Recovery) sits behind it. Extend it in Disk Management after moving that partition."); kind = 'warn'; }
-    if (r.windowsDisk === 'not-running' || r.windowsDisk === 'failed') { notes.push('Extend drive C: in Windows Disk Management to use the new space.'); kind = 'warn'; }
+    if (r.windowsDisk === 'extended') notes.push(tr("Drive C: was extended."));
+    if (r.windowsDisk === 'blocked') { notes.push(tr("Windows can't extend drive C: because another partition (usually Recovery) sits behind it. Extend it in Disk Management after moving that partition.")); kind = 'warn'; }
+    if (r.windowsDisk === 'not-running' || r.windowsDisk === 'failed') { notes.push(tr("Extend drive C: in Windows Disk Management to use the new space.")); kind = 'warn'; }
     toast(notes.join(' '), kind);
     await loadList();
     select(vmid);
@@ -1184,7 +1426,7 @@ async function openReinstall() {
   if (!vm) return;
   state.detail = vm;
   state.view = 'reinstall';
-  $('#detail').innerHTML = '<div class="detail-inner"><p class="muted">Loading…</p></div>';
+  $('#detail').innerHTML = `<div class="detail-inner"><p class="muted">${tr("Loading…")}</p></div>`;
   try {
     state.templates = await api('/api/templates');
     if (state.view === 'reinstall') renderReinstall(vm);
@@ -1198,72 +1440,70 @@ function renderReinstall(vm) {
   const first = current ?? state.templates.find(fits);
   const head = `
     <button class="link-btn" data-back-to-server>${icon('back', { size: 16 })}<span>${esc(name)}</span></button>
-    <div class="detail-head"><div><h1>Reinstall ${esc(name)}</h1></div></div>`;
+    <div class="detail-head"><div><h1>${tr("Reinstall {2}", {2: esc(name)})}</h1></div></div>`;
 
   if (!first) {
     $('#detail').innerHTML = `<div class="detail-inner">${head}
-      <div class="pending"><p>No image fits this server's disk (${esc(vm.diskGb)} GB).</p>
-      <p class="muted">Contact support.</p></div></div>`;
+      <div class="pending"><p>${tr("No image fits this server's disk ({1} GB).", {1: esc(vm.diskGb)})}</p>
+      <p class="muted">${tr("Contact support.")}</p></div></div>`;
     return;
   }
 
   $('#detail').innerHTML = `
     <div class="detail-inner">${head}
       <div class="notice warn reinstall-notice">
-        <p><strong>Everything on ${esc(name)} will be erased</strong>, including all snapshots${state.account.tailscale ? ' and any Tailscale connection' : ''}.
-          The server keeps its name, ID${vm.cores ? `, size (${esc(vm.cores)} ${vm.cores === 1 ? 'core' : 'cores'}, ${esc(bytes(vm.maxmem))} memory,
-          ${esc(vm.diskGb)} GB disk)` : ', size'} and usually its network address. It is stopped for the reinstall.</p>
+        <p><strong>${tr("Everything on {1} will be erased", {1: esc(name)})}</strong>${tr(", including all snapshots{2}. The server keeps its name, ID{3} and usually its network address. It is stopped for the reinstall.", {2: state.account.tailscale ? tr(' and any Tailscale connection') : '', 3: vm.cores ? tr(", size ({0} {1}, {2} memory, {3} GB disk)", {0: esc(vm.cores), 1: vm.cores === 1 ? tr('core') : tr('cores'), 2: esc(bytes(vm.maxmem)), 3: esc(vm.diskGb)}) : tr(', size')})}</p>
       </div>
       <form id="reinstall-form" class="create-form" novalidate>
         <fieldset>
-          <legend>Image</legend>
+          <legend>${tr("Image")}</legend>
           <div class="choices">
             ${state.templates.map((t) => `
               <label class="choice">
                 <input type="radio" name="templateId" value="${t.id}" ${t === first ? 'checked' : ''} ${fits(t) ? '' : 'disabled'}>
                 <span><strong>${esc(t.name)}</strong>
-                <span class="muted">${t.id === vm.templateId ? 'Current image' : fits(t) ? `Needs at least ${t.minDiskGb} GB disk` : `Needs ${t.minDiskGb} GB, more than this server has`}</span></span>
+                <span class="muted">${t.id === vm.templateId ? tr("Current image") : fits(t) ? tr("Needs at least {0} GB disk", {0: t.minDiskGb}) : tr("Needs {0} GB, more than this server has", {0: t.minDiskGb})}</span></span>
               </label>`).join('')}
           </div>
         </fieldset>
 
         <fieldset>
-          <legend>New sign-in</legend>
+          <legend>${tr("New sign-in")}</legend>
           <div class="grid-2">
-            <label data-os="linux">Username
+            <label data-os="linux">${tr("Username")}
               <input name="username" required maxlength="32" pattern="[a-z_][a-z0-9_\\-]*"
                      value="${esc(first.setup === 'windows' ? 'admin' : (first.defaultUser || 'admin'))}" autocomplete="off">
             </label>
             <div data-os="windows" class="fixed-user">
-              <span class="label">User</span>
+              <span class="label">${tr("User")}</span>
               <span class="mono" id="windows-user"></span>
             </div>
           </div>
-          <label>Password
+          <label>${tr("Password")}
             <span class="with-button">
               <input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password">
-              <button type="button" class="btn" data-generate>Generate</button>
+              <button type="button" class="btn" data-generate>${tr("Generate")}</button>
             </span>
-            <span class="hint" data-os="linux">At least 12 characters. Leave empty if you only want to sign in with an SSH key.</span>
-            <span class="hint" data-os="windows">At least 12 characters with three of: lowercase, uppercase, numbers, symbols.</span>
+            <span class="hint" data-os="linux">${tr("At least 12 characters. Leave empty if you only want to sign in with an SSH key.")}</span>
+            <span class="hint" data-os="windows">${tr("At least 12 characters with three of: lowercase, uppercase, numbers, symbols.")}</span>
           </label>
-          <label data-os="linux">SSH public keys
+          <label data-os="linux">${tr("SSH public keys")}
             <textarea name="sshKeys" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea>
-            <span class="hint">Optional. One key per line.</span>
+            <span class="hint">${tr("Optional. One key per line.")}</span>
           </label>
         </fieldset>
 
         <fieldset>
-          <legend>Confirm</legend>
-          <label><span>Type <span class="mono">${esc(name)}</span> to confirm</span>
+          <legend>${tr("Confirm")}</legend>
+          <label><span>${tr("Type")} <span class="mono">${esc(name)}</span> ${tr("to confirm")}</span>
             <input name="confirm" required autocomplete="off" spellcheck="false">
           </label>
         </fieldset>
 
         <p id="reinstall-error" class="form-error" role="alert"></p>
         <div class="row">
-          <button class="btn danger" id="reinstall-submit" disabled>Erase and reinstall</button>
-          <button type="button" class="btn ghost" data-back-to-server>Cancel</button>
+          <button class="btn danger" id="reinstall-submit" disabled>${tr("Erase and reinstall")}</button>
+          <button type="button" class="btn ghost" data-back-to-server>${tr("Cancel")}</button>
         </div>
       </form>
     </div>`;
@@ -1292,7 +1532,7 @@ async function submitReinstall(form) {
   try {
     const vmid = state.detail.vmid;
     await api(`/api/vms/${vmid}/reinstall`, { method: 'POST', body });
-    toast(`Reinstalling ${state.detail.name}`);
+    toast(tr("Reinstalling {0}", {0: state.detail.name}));
     await loadList();
     select(vmid);
   } catch (ex) {
@@ -1308,7 +1548,7 @@ async function submitCreate(form) {
     // Safety net: never fail silently, even if the browser can't point at the field.
     const bad = [...form.querySelectorAll('input, select, textarea')].find((f) => !f.disabled && !f.checkValidity());
     const label = bad?.closest('label')?.firstChild?.textContent?.trim() || bad?.name || 'a field';
-    err.textContent = `Check ${label}: ${bad?.validationMessage || 'the value is not valid'}`;
+    err.textContent = tr("Check {0}: {1}", {0: label, 1: bad?.validationMessage || 'the value is not valid'});
     return;
   }
   const tpl = state.templates.find((t) => t.id === Number(form.templateId.value));
@@ -1317,8 +1557,8 @@ async function submitCreate(form) {
   const sshKeys = windows ? '' : form.sshKeys.value.trim();
   if (!password && !sshKeys) {
     err.textContent = windows
-      ? 'Set a password for the Administrator account.'
-      : 'Set a password or add an SSH key so you can sign in to the server.';
+      ? tr("Set a password for the Administrator account.")
+      : tr("Set a password or add an SSH key so you can sign in to the server.");
     return;
   }
   const body = {
@@ -1335,7 +1575,7 @@ async function submitCreate(form) {
   button.disabled = true;
   try {
     const { vmid } = await api('/api/vms', { method: 'POST', body });
-    toast(`Setting up ${body.hostname}`);
+    toast(tr("Setting up {0}", {0: body.hostname}));
     state.account = await api('/api/account');
     await loadList();
     await select(vmid);
@@ -1346,16 +1586,16 @@ async function submitCreate(form) {
 }
 
 async function deleteServer(vm) {
-  const answer = await promptText(`Type ${vm.vmid} to delete “${vm.name}”`, {
-    hint: 'The server, its disks and all snapshots are deleted permanently.',
-    okLabel: 'Delete server',
+  const answer = await promptText(tr("Type {0} to delete “{1}”", {0: vm.vmid, 1: vm.name}), {
+    hint: tr("The server, its disks and all snapshots are deleted permanently."),
+    okLabel: tr("Delete server"),
     pattern: String(vm.vmid),
     danger: true,
   });
   if (answer !== String(vm.vmid)) return;
   try {
     const { removed } = await api(`/api/vms/${vm.vmid}`, { method: 'DELETE' });
-    toast(removed ? `${vm.name} removed` : `Deleting ${vm.name}`);
+    toast(removed ? tr("{0} removed", {0: vm.name}) : tr("Deleting {0}", {0: vm.name}));
     state.account = await api('/api/account');
     await loadList();
     if (removed) {
@@ -1378,7 +1618,7 @@ $('#detail').addEventListener('click', (e) => {
 });
 $('#detail').addEventListener('keydown', (e) => {
   // SVG map nodes aren't buttons; give them button keys.
-  if (e.key !== 'Enter' && e.key !== ' ') return;
+  if (e.key !== tr("Enter") && e.key !== ' ') return;
   const el = e.target.closest('.map-node[data-vmid], .map-node[data-open]');
   if (!el) return;
   e.preventDefault();
@@ -1406,12 +1646,12 @@ $('#rack-actions').addEventListener('click', (e) => {
 // ---------- VPN access -------------------------------------------------------
 function ago(unixSeconds) {
   if (unixSeconds == null) return 'unknown';
-  if (!unixSeconds) return 'Never';
+  if (!unixSeconds) return tr("Never");
   const s = Math.max(0, Date.now() / 1000 - unixSeconds);
-  if (s < 180) return 'Connected now';
-  if (s < 3600) return `${Math.round(s / 60)} minutes ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} hours ago`;
-  return new Date(unixSeconds * 1000).toLocaleDateString();
+  if (s < 180) return tr("Connected now");
+  if (s < 3600) return tr("{0} minutes ago", {0: Math.round(s / 60)});
+  if (s < 86400) return tr("{0} hours ago", {0: Math.round(s / 3600)});
+  return new Date(unixSeconds * 1000).toLocaleDateString(getLocale());
 }
 
 async function openVpn() {
@@ -1419,7 +1659,7 @@ async function openVpn() {
   state.newDevice = null;
   history.replaceState(null, '', '#vpn');
   renderList();
-  $('#detail').innerHTML = '<div class="detail-inner"><p class="muted">Loading…</p></div>';
+  $('#detail').innerHTML = `<div class="detail-inner"><p class="muted">${tr("Loading…")}</p></div>`;
   await loadVpn();
 }
 
@@ -1437,63 +1677,62 @@ function renderVpn() {
 
   const newDevice = nd ? `
     <section class="new-device" aria-labelledby="nd-title">
-      <h2 id="nd-title">“${esc(nd.device.name)}” is ready to connect</h2>
-      <p><strong>This is the only time the key for this device is shown.</strong>
-        Download the file or scan the code now. If you lose it, remove the device and add it again.</p>
+      <h2 id="nd-title">${tr("“{0}” is ready to connect", {0: esc(nd.device.name)})}</h2>
+      <p><strong>${tr("This is the only time the key for this device is shown.")}</strong>
+        ${tr("Download the file or scan the code now. If you lose it, remove the device and add it again.")}</p>
       <div class="nd-grid">
-        <div class="qr" aria-label="QR code with the VPN configuration">${nd.qrSvg}</div>
+        <div class="qr" aria-label="${tr("QR code with the VPN configuration")}">${nd.qrSvg}</div>
         <div>
           <ol class="steps">
-            <li>Install the WireGuard app on the device (wireguard.com/install).</li>
-            <li><strong>Phone:</strong> tap “+”, then “Scan from QR code”.<br>
-                <strong>Computer:</strong> “Import tunnel(s) from file” and choose the downloaded file.</li>
-            <li>Activate the tunnel. Your servers are now reachable at their private addresses (${esc(v.network)}).</li>
+            <li>${tr("Install the WireGuard app on the device (wireguard.com/install).")}</li>
+            <li><strong>${tr("Phone:")}</strong> ${tr("tap “+”, then “Scan from QR code”.")}<br>
+                <strong>${tr("Computer:")}</strong> ${tr("“Import tunnel(s) from file” and choose the downloaded file.")}</li>
+            <li>${tr('Activate the tunnel. Your servers are now reachable at their private addresses ({0}).', {0: esc(v.network)})}</li>
           </ol>
           <div class="row">
-            <button class="btn primary" data-download-conf>Download configuration</button>
-            <button class="btn ghost" data-dismiss-device>Done</button>
+            <button class="btn primary" data-download-conf>${tr("Download configuration")}</button>
+            <button class="btn ghost" data-dismiss-device>${tr("Done")}</button>
           </div>
         </div>
       </div>
-      <details><summary>Show configuration as text</summary><pre class="conf">${esc(nd.config)}</pre></details>
+      <details><summary>${tr("Show configuration as text")}</summary><pre class="conf">${esc(nd.config)}</pre></details>
     </section>` : '';
 
   $('#detail').innerHTML = `
     <div class="detail-inner">
       <div class="detail-head"><div>
-        <h1>VPN access</h1>
-        <p class="muted plan-line">Connect your computer or phone securely to your private network
-          <span class="mono">${esc(v.network)}</span>, for example to use Remote Desktop or SSH on your servers.
-          Only traffic to your servers goes through the VPN.</p>
+        <h1>${tr("VPN access")}</h1>
+        <p class="muted plan-line">${tr("Connect your computer or phone securely to your private network")}
+          <span class="mono">${esc(v.network)}</span>${tr(", for example to use Remote Desktop or SSH on your servers. Only traffic to your servers goes through the VPN.")}</p>
       </div></div>
 
       ${newDevice}
 
-      <h2 class="h2">Your devices</h2>
+      <h2 class="h2">${tr("Your devices")}</h2>
       ${v.devices.length ? `
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>Device</th><th>VPN address</th><th>Last connected</th><th><span class="sr-only">Remove</span></th></tr></thead>
+            <thead><tr><th>${tr("Device")}</th><th>${tr("VPN address")}</th><th>${tr("Last connected")}</th><th><span class="sr-only">${tr("Remove")}</span></th></tr></thead>
             <tbody>
               ${v.devices.map((d) => `
                 <tr>
                   <td>${esc(d.name)}</td>
                   <td class="mono">${esc(d.address)}</td>
                   <td>${d.lastHandshake && Date.now() / 1000 - d.lastHandshake < 180
-                    ? '<span class="led running"></span> ' : ''}${esc(ago(d.lastHandshake))}</td>
-                  <td class="actions"><button class="btn danger" data-remove-device="${d.id}" data-name="${esc(d.name)}">Remove</button></td>
+                    ? `<span class="led running"></span> ` : ''}${esc(ago(d.lastHandshake))}</td>
+                  <td class="actions"><button class="btn danger" data-remove-device="${d.id}" data-name="${esc(d.name)}">${tr("Remove")}</button></td>
                 </tr>`).join('')}
             </tbody>
           </table>
-        </div>` : '<p class="muted">No devices yet. Add your laptop or phone below.</p>'}
+        </div>` : `<p class="muted">${tr("No devices yet. Add your laptop or phone below.")}</p>`}
 
-      <h2 class="h2">Add a device</h2>
-      ${full ? `<p class="muted">You have ${v.maxDevices} of ${v.maxDevices} devices. Remove one to add another.</p>` : `
+      <h2 class="h2">${tr("Add a device")}</h2>
+      ${full ? `<p class="muted">${tr("You have {0} of {1} devices. Remove one to add another.", {0: v.maxDevices, 1: v.maxDevices})}</p>` : `
         <form id="vpn-form" class="vpn-form" novalidate>
-          <label>Device name
-            <input name="name" required maxlength="40" pattern="[\\w .()\\-]+" placeholder="e.g. Office laptop" autocomplete="off">
+          <label>${tr("Device name")}
+            <input name="name" required maxlength="40" pattern="[\\w .()\\-]+" placeholder="${tr("e.g. Office laptop")}" autocomplete="off">
           </label>
-          <button class="btn primary">Add device</button>
+          <button class="btn primary">${tr("Add device")}</button>
         </form>
         <p id="vpn-error" class="form-error" role="alert"></p>`}
     </div>`;
@@ -1510,7 +1749,7 @@ $('#detail').addEventListener('submit', async (e) => {
   button.disabled = true;
   try {
     state.newDevice = await api('/api/vpn/devices', { method: 'POST', body: { name: form.name.value.trim() } });
-    toast(`${state.newDevice.device.name} added`);
+    toast(tr("{0} added", {0: state.newDevice.device.name}));
     state.vpn = await api('/api/vpn');
     renderVpn();
   } catch (ex) {
@@ -1540,10 +1779,10 @@ $('#detail').addEventListener('click', async (e) => {
   }
 
   if (t.dataset.removeDevice) {
-    if (!(await confirmAction(`Remove “${t.dataset.name}”? It can no longer connect to your network.`, 'Remove'))) return;
+    if (!(await confirmAction(tr("Remove “{0}”? It can no longer connect to your network.", {0: t.dataset.name}), tr("Remove")))) return;
     try {
       await api(`/api/vpn/devices/${t.dataset.removeDevice}`, { method: 'DELETE' });
-      toast(`${t.dataset.name} removed`);
+      toast(tr("{0} removed", {0: t.dataset.name}));
       state.vpn = await api('/api/vpn');
       renderVpn();
     } catch (err) { fail(err); }
@@ -1611,27 +1850,80 @@ function openAccount() {
     <div class="page">
       <header class="page-head">
         <div>
-          <h1>Account</h1>
-          <p class="lede">Signed in as ${esc(state.me.email)}.</p>
+          <h1>${tr("Account")}</h1>
+          <p class="lede">${tr("Signed in as {0}.", {0: esc(state.me.email)})}</p>
         </div>
       </header>
       <div id="security"></div>
       <div id="passkeys" class="account-section"></div>
+      <div id="ssh-account" class="account-section"></div>
       ${state.account.panelVersion ? `
         <section class="security-card about-panel">
           <div>
-            <h2 class="twofa-title">About this panel</h2>
-            <p class="muted">You're using version <span class="mono">${esc(state.account.panelVersion)}</span>.</p>
+            <h2 class="twofa-title">${tr("About this panel")}</h2>
+            <p class="muted">${tr("You're using version")} <span class="mono">${esc(state.account.panelVersion)}</span>.</p>
           </div>
         </section>` : ''}
     </div>`;
   renderSecurity($('#security'), { email: state.me.email });
   renderPasskeys($('#passkeys'));
+  renderAccountSshKeys($('#ssh-account'));
 }
+
+async function renderAccountSshKeys(container) {
+  container.innerHTML = `<p class="muted">${tr("Loading SSH keys…")}</p>`;
+  try {
+    const keys = await accountSshKeys();
+    container.innerHTML = `
+      <section class="security-card ssh-account-card">
+        <div class="wide"><h2 class="twofa-title">${tr("SSH keys")}</h2>
+          <p class="muted">${tr("Add public keys that you can install on your Linux servers.")}</p>
+          ${keys.length ? `<div class="ssh-key-list">${keys.map((key) => `<div class="ssh-key-row">
+            <div><strong>${esc(key.name)}</strong><div class="mono small">${esc(key.fingerprint)}</div></div>
+            <button class="btn danger" data-delete-account-key="${key.id}" data-key-name="${esc(key.name)}">${tr("Delete")}</button>
+          </div>`).join('')}</div>` : `<p class="muted">${tr("No SSH keys saved.")}</p>`}
+          <form id="ssh-key-form" class="ssh-key-form">
+            <label>${tr("Key name")}<input name="name" maxlength="80" required placeholder="${tr("Office laptop")}"></label>
+            <label>${tr("OpenSSH public key")}<textarea name="publicKey" rows="3" maxlength="16000" required placeholder="ssh-ed25519 AAAA… user@computer"></textarea></label>
+            <button class="btn primary">${tr("Add SSH key")}</button>
+          </form>
+        </div>
+      </section>`;
+  } catch (err) { container.innerHTML = ''; fail(err); }
+}
+
+$('#detail').addEventListener('submit', async (e) => {
+  if (e.target.id !== 'ssh-key-form') return;
+  e.preventDefault();
+  const form = e.target;
+  const button = form.querySelector('button');
+  button.disabled = true;
+  try {
+    await api('/api/account/ssh-keys', { method: 'POST', body: {
+      name: form.name.value.trim(), publicKey: form.publicKey.value.trim(),
+    } });
+    state.sshKeys = null;
+    toast(tr("SSH key added"));
+    renderAccountSshKeys($('#ssh-account'));
+  } catch (err) { fail(err); button.disabled = false; }
+});
+
+$('#detail').addEventListener('click', async (e) => {
+  const button = e.target.closest('[data-delete-account-key]');
+  if (!button) return;
+  if (!(await confirmAction(tr("Delete “{0}” from your account?", {0: button.dataset.keyName}), tr("Delete")))) return;
+  try {
+    await api(`/api/account/ssh-keys/${button.dataset.deleteAccountKey}`, { method: 'DELETE' });
+    state.sshKeys = null;
+    toast(tr("SSH key deleted"));
+    renderAccountSshKeys($('#ssh-account'));
+  } catch (err) { fail(err); }
+});
 $('#nav-account').addEventListener('click', openAccount);
 
 // ---------- boot -----------------------------------------------------------
 async function startApp(me) {
+  resetAccountState();
   await brandReady; // product name and own OS icons before the first render
   state.me = me;
   $('#login-view').hidden = true;
@@ -1641,7 +1933,7 @@ async function startApp(me) {
   state.account = await api('/api/account').catch(() => ({ canCreate: false }));
   const pv = $('#panel-version');
   pv.hidden = !state.account.panelVersion;
-  pv.textContent = state.account.panelVersion ? `Version ${state.account.panelVersion}` : '';
+  pv.textContent = state.account.panelVersion ? tr("Version {0}", {0: state.account.panelVersion}) : '';
   await loadList().catch(fail);
 
   if (location.hash === '#new' && state.account.canCreate) {
@@ -1698,18 +1990,18 @@ async function showInvitation(token) {
   $('#login-form').hidden = true;
   const box = $('#login-2fa');
   box.hidden = false;
-  box.innerHTML = '<p class="muted">Checking your invitation…</p>';
+  box.innerHTML = `<p class="muted">${tr("Checking your invitation…")}</p>`;
 
   let check;
   try { check = await api('/api/invite/check', { method: 'POST', body: { token } }); } catch { check = { valid: false }; }
   if (!check.valid) {
     box.innerHTML = `
       <div class="twofa">
-        <h2 class="twofa-title">${check.reason === 'expired' ? 'This invitation has expired' : 'This link is not valid'}</h2>
+        <h2 class="twofa-title">${check.reason === 'expired' ? tr("This invitation has expired") : tr("This link is not valid")}</h2>
         <p class="muted">${check.reason === 'expired'
-          ? 'Invitation links work for 3 days. Ask your provider to send a new one.'
-          : 'It may have been used already or replaced by a newer invitation. Ask your provider for a new one, or sign in if you have already set your password.'}</p>
-        <button class="btn primary wide" data-to-signin>Go to sign-in</button>
+          ? tr("Invitation links work for 3 days. Ask your provider to send a new one.")
+          : tr("It may have been used already or replaced by a newer invitation. Ask your provider for a new one, or sign in if you have already set your password.")}</p>
+        <button class="btn primary wide" data-to-signin>${tr("Go to sign-in")}</button>
       </div>`;
     box.querySelector('[data-to-signin]').onclick = () => showLogin();
     return;
@@ -1717,19 +2009,19 @@ async function showInvitation(token) {
 
   box.innerHTML = `
     <form class="twofa" id="invite-form" novalidate>
-      <h2 class="twofa-title">Set your password</h2>
-      <p class="muted">Welcome! Choose a password for <strong>${esc(check.email)}</strong>. You'll use it with this email to sign in.</p>
+      <h2 class="twofa-title">${tr("Set your password")}</h2>
+      <p class="muted">${tr("Welcome! Choose a password for")} <strong>${esc(check.email)}</strong>${tr(". You'll use it with this email to sign in.")}</p>
       <input type="email" name="username" value="${esc(check.email)}" autocomplete="username" hidden>
-      <label>New password
+      <label>${tr("New password")}
         <input name="password" type="password" required minlength="12" maxlength="200" autocomplete="new-password">
-        <span class="hint">At least 12 characters. A passphrase of several words works well.</span>
+        <span class="hint">${tr("At least 12 characters. A passphrase of several words works well.")}</span>
       </label>
-      <label>Repeat the password
+      <label>${tr("Repeat the password")}
         <input name="password2" type="password" required minlength="12" maxlength="200" autocomplete="new-password">
       </label>
-      ${check.requireTotp ? '<p class="muted small">At your first sign-in you\'ll also set up two-factor authentication with an authenticator app.</p>' : ''}
+      ${check.requireTotp ? `<p class="muted small">${tr("At your first sign-in you'll also set up two-factor authentication with an authenticator app.")}</p>` : ''}
       <p class="form-error" role="alert"></p>
-      <button class="btn primary wide">Set password</button>
+      <button class="btn primary wide">${tr("Set password")}</button>
     </form>`;
   const form = box.querySelector('#invite-form');
   form.password.focus();
@@ -1739,7 +2031,7 @@ async function showInvitation(token) {
     err.textContent = '';
     if (!form.reportValidity()) return;
     if (form.password.value !== form.password2.value) {
-      err.textContent = "The two passwords don't match.";
+      err.textContent = tr("The two passwords don't match.");
       return;
     }
     const b = form.querySelector('.btn.primary');
@@ -1750,7 +2042,7 @@ async function showInvitation(token) {
       $('#login-form [name=email]').value = r.email;
       $('#login-form [name=password]').focus();
       $('#login-error').textContent = '';
-      toast('Your password is set. Sign in now.');
+      toast(tr("Your password is set. Sign in now."));
     } catch (ex) {
       err.textContent = ex.message;
       b.disabled = false;
@@ -1762,7 +2054,11 @@ const inviteToken = /^#invite=([A-Za-z0-9_-]{40,60})$/.exec(location.hash)?.[1];
 if (inviteToken) {
   showInvitation(inviteToken);
 } else {
-  api('/api/auth/me').then(startApp).catch((err) => {
-    if (!(err instanceof SignedOut)) showLogin();
+  api('/api/auth/session').then((session) => {
+    if (session.authenticated) startApp(session.user);
+    else showLogin();
+  }).catch((err) => {
+    showLogin();
+    fail(err);
   });
 }

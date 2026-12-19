@@ -194,6 +194,31 @@ addColumn('vms', 'expired_at', 'TEXT');                    // stopped by expiry;
 addColumn('vms', 'expiry_notified', 'TEXT');               // JSON: emails already sent
 addColumn('vms', 'self_extended', 'INTEGER NOT NULL DEFAULT 0');
 
+// Customer-managed SSH access. The operator selects the only Linux account a
+// customer may manage on each VM; public keys are reusable across their VMs.
+addColumn('vms', 'ssh_user', 'TEXT');
+addColumn('vms', 'ssh_password_disabled', 'INTEGER NOT NULL DEFAULT 0');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ssh_keys (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    public_key  TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (user_id, fingerprint)
+  );
+  CREATE TABLE IF NOT EXISTS vm_ssh_keys (
+    vmid         INTEGER NOT NULL REFERENCES vms(vmid) ON DELETE CASCADE,
+    key_id       INTEGER NOT NULL REFERENCES ssh_keys(id) ON DELETE RESTRICT,
+    user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    installed_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (vmid, key_id)
+  );
+  CREATE INDEX IF NOT EXISTS ssh_keys_user ON ssh_keys(user_id);
+  CREATE INDEX IF NOT EXISTS vm_ssh_keys_user ON vm_ssh_keys(user_id);
+`);
+
 // Windows updates started through the panel (one row per run)
 db.exec(`
   CREATE TABLE IF NOT EXISTS winupdates (

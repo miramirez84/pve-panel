@@ -1,0 +1,61 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startStack, waitFor } from '../support/stack.mjs';
+import { publicationLink } from '../support/publication-link.mjs';
+
+let link,stack,admin,customer,other;
+before(async()=>{
+  link=await publicationLink();stack=await startStack({mail:true,env:link.env});
+  admin=await stack.adminSession();customer=await stack.customerWith('publisher@example.com');other=await stack.customerWith('outsider@example.com');
+  await admin.put('/api/admin/vms/101',{userId:customer.userId});
+  await admin.put('/api/admin/vms/101/publications/settings',{enabled:true,address:'10.100.2.10',quota:5});
+  await admin.put('/api/admin/settings/email',{host:'127.0.0.1',port:stack.smtp.port,security:'none',username:'panel',password:'mail-secret',fromName:'Test panel',fromAddress:'panel@example.com',panelUrl:stack.customerUrl});
+});
+after(async()=>{await stack?.stop();await link?.close();});
+test('request -> SMTP review notification -> authenticated approval -> mTLS activation -> confirmed deactivation',async()=>{
+  const draft=await customer.post('/api/vms/101/publications',{name:'Approval app',description:'Private test only',kind:'platform',domain:'approval-test',port:18080,protocol:'http',access:'https'});
+  assert.equal(draft.status,201,draft.text);const id=draft.json.id;
+  assert.equal((await other.get(`/api/publications/${id}`)).status,404);
+  const checked=await customer.post(`/api/publications/${id}/verify`);assert.equal(checked.status,200,checked.text);
+  assert.equal(checked.json.verification.healthy,false);assert.equal(checked.json.verification.httpStatus,404);
+  assert.equal((await customer.post(`/api/publications/${id}/submit`)).status,200);
+  const message=await waitFor(()=>stack.smtp.messages.find((m)=>m.to.includes('admin@egeek.cloud')),{what:'administrative SMTP notification'});
+  assert.match(message.text,new RegExp(`#publications/${id}`));assert.match(message.text,/localhost:3001/);
+  assert.equal(link.calls.filter((c)=>c.path==='/v1/apply').length,0);
+  assert.equal((await stack.admin().get(`/api/admin/publications/${id}`)).status,401);
+  assert.equal((await stack.admin().get(`/#publications/${id}`)).status,200,'email URL only opens authenticated portal');
+  assert.equal((await customer.get(`/api/publications/${id}`)).json.state,'pending');
+  assert.equal((await admin.post(`/api/admin/publications/${id}/decision`,{revision:99,decision:'approve'})).status,409);
+  assert.equal((await admin.post(`/api/admin/publications/${id}/decision`,{revision:1,decision:'approve'})).status,200);
+  const active=await waitFor(async()=>{const p=(await customer.get(`/api/publications/${id}`)).json;return p.state==='active'&&p;},{what:'approved activation'});
+  assert.equal(active.activeRevision,1);assert.equal(link.calls.filter((c)=>c.path==='/v1/apply').length,1);
+  assert(link.calls.every((c)=>c.authorized));
+  for(const call of link.calls.filter(c=>['/v1/check','/v1/apply'].includes(c.path))){
+    assert.equal(call.data.destinationAuthorization.vmid,101);assert.equal(call.data.destinationAuthorization.ownerId,customer.userId);
+    assert.equal(call.data.destinationAuthorization.address,'10.100.2.10');assert.equal(call.data.destinationAuthorization.publicationId,id);
+  }
+  const reviewed=(await admin.get(`/api/admin/publications/${id}`)).json.history[0];
+  assert.equal(reviewed.reviewSnapshot.address,'10.100.2.10');assert.equal(reviewed.reviewSnapshot.spec.port,18080);
+  assert.equal((await admin.put('/api/admin/vms/101',{userId:other.userId})).status,409);
+  assert.equal((await admin.del('/api/admin/vms/101')).status,409);
+  assert.equal((await admin.put('/api/admin/vms/101/publications/settings',{enabled:true,address:'10.100.2.11',quota:5})).status,409);
+  await admin.put('/api/admin/vms/102',{userId:customer.userId});
+  await admin.put('/api/admin/vms/102/publications/settings',{enabled:true,address:'10.100.2.11',quota:5});
+  const {domains,...spec}=active.spec;
+  const proposal=await customer.patch(`/api/publications/${id}`,{...spec,domain:'approval-test',vmid:102,port:8081});
+  assert.equal(proposal.status,200,proposal.text);assert.equal(proposal.json.activeVmid,101);assert.equal(proposal.json.vmid,102);
+  assert.equal((await admin.del('/api/admin/vms/101')).status,409);assert.equal((await admin.del('/api/admin/vms/102')).status,409);
+  assert.equal((await customer.post(`/api/publications/${id}/verify`)).status,200);
+  assert.equal((await customer.post(`/api/publications/${id}/submit`)).status,200);
+  await waitFor(()=>stack.smtp.messages.length===2,{what:'new revision notification'});
+  await admin.post(`/api/admin/publications/${id}/decision`,{revision:2,decision:'approve'});
+  await waitFor(async()=>(await customer.get(`/api/publications/${id}`)).json.activeVmid===102);
+  assert.equal((await admin.put('/api/admin/vms/101',{userId:other.userId})).status,200,'previous active VPS is released only after approved handoff');
+  assert.equal((await admin.get(`/api/admin/publications/${id}`)).json.history[0].reviewSnapshot.vmid,102);
+  assert.equal((await customer.post(`/api/publications/${id}/disable`)).status,200);
+  await waitFor(async()=>(await customer.get(`/api/publications/${id}`)).json.state==='disabled');
+  assert.equal((await admin.put('/api/admin/vms/102',{userId:other.userId})).status,200);
+  assert.equal((await admin.get('/api/admin/vms/102/publications/settings')).json.enabled,false,'new owner needs explicit administrative enablement');
+  assert.equal((await customer.get(`/api/publications/${id}`)).status,404);
+  assert.equal(stack.smtp.messages.length,2,'one administrative notification per submitted revision and no customer emails');
+});

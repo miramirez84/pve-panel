@@ -43,19 +43,32 @@ async function authPlugin(app, { scope }) {
 
   app.decorateRequest('account', null);
 
-  app.decorate('authenticate', async (req, reply) => {
+  async function sessionAccount(req) {
     try {
       await req.jwtVerify();
     } catch {
-      return reply.code(401).send({ error: 'Sign in to continue' });
+      return null;
     }
-    if (req.user.scope !== scope) return reply.code(401).send({ error: 'Sign in to continue' });
-    // Re-check the database so deleted users and revoked admins lose access immediately.
+    if (req.user.scope !== scope) return null;
+    // Always re-check revocation, deletion and the admin role in the database.
     const account = findById.get(req.user.sub);
-    if (!account || account.deleting || (adminOnly && !account.is_admin)) {
-      return reply.code(401).send({ error: 'Sign in to continue' });
-    }
+    return !account || account.deleting || (adminOnly && !account.is_admin) ? null : account;
+  }
+
+  app.decorate('authenticate', async (req, reply) => {
+    const account = await sessionAccount(req);
+    if (!account) return reply.code(401).send({ error: 'Sign in to continue' });
     req.account = account;
+  });
+
+  // Optional session discovery is a successful query even when signed out.
+  // Protected routes and invalid sign-ins continue to return 401.
+  app.get('/api/auth/session', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    const account = await sessionAccount(req);
+    return account
+      ? { authenticated: true, user: { id: account.id, email: account.email, isAdmin: !!account.is_admin } }
+      : { authenticated: false };
   });
 
   app.decorate('requireAdmin', app.authenticate);

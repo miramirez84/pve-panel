@@ -4,4 +4,8 @@
   background: var(--surface); border-bottom: 1px solid var(--line); color: var(--ink);
 }
 .console-bar .spacer { flex: 1; }
-#screen { flex: 1; min-height: 0; }
+.console-scale {
+  height: 38px; min-width: 76px; padding: 0 30px 0 10px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+}
+#screen { flex: 1; min-height: 0; overflow: auto; }

@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import { adminUnassign, assertSshAccessIdle } from '../sshkeys.js';
 import { db, audit } from '../db.js';
 import { pve, clusterGuests, locateGuest, locateTemplate, invalidateGuestCache, guestPath } from '../pve.js';
 import { startCustomerDeletion, deletionPlan, destroyServer, isProtected } from '../cleanup.js';
@@ -22,6 +23,7 @@ import { usageOf } from '../provision.js';
 import { networkOf, allNetworks } from '../network.js';
 import { adminOverview, removeDevice, syncGateway } from '../vpn.js';
 import { config } from '../config.js';
+import { assertNoWebExposure } from '../publications.js';
 
 const PASSWORD = { type: 'string', minLength: 12, maxLength: 200 };
 
@@ -286,6 +288,7 @@ export default async function adminRoutes(app) {
         return {
           vmid: Number(g.vmid), name: g.name ?? '', node: g.node, type: g.type, status: g.status,
           userId: o?.user_id ?? null, owner: o?.email ?? null, label: o?.label ?? null,
+          sshUser: o?.ssh_user ?? null,
           state: o?.state ?? null, createdByCustomer: !!o?.created_by_customer,
           expiry: o ? expiryInfo(o, expSettings) : null, expiryManual: !!o?.expiry_manual,
         };
@@ -295,6 +298,7 @@ export default async function adminRoutes(app) {
       if (!guests.has(vmid)) {
         list.push({ vmid, name: '', node: null, type: null, status: 'missing',
           userId: o.user_id, owner: o.email, label: o.label,
+          sshUser: o.ssh_user ?? null,
           state: o.state, createdByCustomer: !!o.created_by_customer,
           expiry: expiryInfo(o, expSettings), expiryManual: !!o.expiry_manual });
       }
@@ -307,7 +311,10 @@ export default async function adminRoutes(app) {
       body: {
         type: 'object',
         required: ['userId'],
-        properties: { userId: { type: 'integer' }, label: { type: 'string', maxLength: 80 } },
+        properties: {
+          userId: { type: 'integer' }, label: { type: 'string', maxLength: 80 },
+          sshUser: { type: 'string', pattern: '^[a-z_][a-z0-9_-]{0,31}$' },
+        },
       },
     },
   }, async (req, reply) => {
@@ -315,21 +322,38 @@ export default async function adminRoutes(app) {
     const user = db.prepare('SELECT id, email FROM users WHERE id = ?').get(req.body.userId);
     if (!user) return badRequest(reply, 'That customer no longer exists');
     const guest = await locateGuest(vmid);
+    assertSshAccessIdle(vmid);
     const label = req.body.label?.trim() || null;
-    const previous = db.prepare('SELECT user_id FROM vms WHERE vmid = ?').get(vmid);
+    const sshUser = req.body.sshUser?.trim() || null;
+    const previous = db.prepare('SELECT user_id, ssh_user, ssh_password_disabled FROM vms WHERE vmid = ?').get(vmid);
+    if (previous && previous.user_id !== user.id) {
+      assertNoWebExposure(vmid);
+    }
+    const managedKeys = previous
+      ? db.prepare('SELECT COUNT(*) AS n FROM vm_ssh_keys WHERE vmid = ?').get(vmid).n
+      : 0;
+    const changesSshScope = previous && (previous.user_id !== user.id || previous.ssh_user !== sshUser);
+    if (changesSshScope && (managedKeys || previous.ssh_password_disabled)) {
+      return reply.code(409).send({
+        error: 'Enable password access and remove the customer SSH keys before changing the customer or SSH user',
+      });
+    }
     db.prepare(`
-      INSERT INTO vms (vmid, user_id, type, label) VALUES (?, ?, ?, ?)
-      ON CONFLICT(vmid) DO UPDATE SET user_id = excluded.user_id, type = excluded.type, label = excluded.label
-    `).run(vmid, user.id, guest.type, label);
+      INSERT INTO vms (vmid, user_id, type, label, ssh_user) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(vmid) DO UPDATE SET user_id = excluded.user_id, type = excluded.type,
+        label = excluded.label, ssh_user = excluded.ssh_user
+    `).run(vmid, user.id, guest.type, label, sshUser);
+    if (previous && previous.user_id !== user.id) db.prepare('UPDATE web_vm_settings SET enabled=0 WHERE vmid=?').run(vmid);
     invalidateGuestCache();
     const renamedOnly = previous?.user_id === user.id;
     if (!renamedOnly) {
+      db.prepare('DELETE FROM vm_ssh_keys WHERE vmid = ?').run(vmid);
       db.prepare(`UPDATE vms SET expires_at = NULL, expiry_set_at = NULL, expiry_manual = 0, expired_at = NULL,
-                  expiry_notified = NULL, self_extended = 0 WHERE vmid = ?`).run(vmid);
+                  expiry_notified = NULL, self_extended = 0, ssh_password_disabled = 0 WHERE vmid = ?`).run(vmid);
       applyCustomerRule(user.id);       // e.g. the customer's fixed end date
     }
-    audit(req, vmid, renamedOnly ? 'admin_vm_rename' : 'admin_vm_assign', { email: user.email, label });
-    return { vmid, userId: user.id, owner: user.email, label, type: guest.type };
+    audit(req, vmid, renamedOnly ? 'admin_vm_update' : 'admin_vm_assign', { email: user.email, label, sshUser });
+    return { vmid, userId: user.id, owner: user.email, label, sshUser, type: guest.type };
   });
 
   // ---- Expiry ------------------------------------------------------------------
@@ -471,8 +495,25 @@ export default async function adminRoutes(app) {
     return { done: s.status === 'stopped', ok: s.status === 'stopped' ? s.exitstatus === 'OK' : null, message: s.exitstatus ?? null };
   });
 
+  app.post('/api/admin/vms/:vmid/unassign', {
+    schema: { body: {
+      type: 'object', required: ['userId', 'sshUser'], additionalProperties: false,
+      properties: { userId: { type: 'integer', minimum: 1 }, sshUser: { type: 'string', maxLength: 32 }, missing: { type: 'boolean' } },
+    } },
+  }, async (req) => adminUnassign(req, Number(req.params.vmid), req.body, assertNoWebExposure));
+
   app.delete('/api/admin/vms/:vmid', async (req, reply) => {
     const vmid = Number(req.params.vmid);
+    assertSshAccessIdle(vmid);
+    assertNoWebExposure(vmid);
+    const access = db.prepare(`SELECT ssh_password_disabled,
+      (SELECT COUNT(*) FROM vm_ssh_keys WHERE vmid = vms.vmid) AS managed_keys
+      FROM vms WHERE vmid = ?`).get(vmid);
+    if (access && (access.ssh_password_disabled || access.managed_keys)) {
+      return reply.code(409).send({
+        error: 'Enable password access and remove the customer SSH keys before unassigning this server',
+      });
+    }
     db.prepare('DELETE FROM vms WHERE vmid = ?').run(vmid);
     audit(req, vmid, 'admin_vm_unassign');
     return reply.code(204).send();

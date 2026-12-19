@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { after } from 'node:test';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pve-panel-unit-'));
 process.env.DOTENV_CONFIG_PATH = path.join(dir, 'no-such.env');
@@ -12,4 +13,6 @@ process.env.PVE_TOKEN_ID ??= 'panel@pve!panel';
 process.env.PVE_TOKEN_SECRET ??= 'x';
 process.env.DB_PATH = path.join(dir, 'unit.db');
 process.env.UPDATE_CHECK = 'false';
+// Windows keeps SQLite files locked until the connection is explicitly closed.
+after(async () => { const { db } = await import('../../src/db.js'); db.close(); });
 process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));

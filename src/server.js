@@ -22,7 +22,10 @@ import vpnRoutes from './routes/vpn.js';
 import { syncOnStartup } from './vpn.js';
 import { reapplyIsolation, syncVnetAliases } from './network.js';
 import adminRoutes from './routes/admin.js';
+import { customerPublications, adminPublications } from './routes/publications.js';
+import { startPublicationWorker } from './publications.js';
 import { PveError } from './pve.js';
+import { securityHeaders, htmlPages } from './security-headers.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const web = (dir) => path.join(root, 'web', dir);
@@ -46,24 +49,6 @@ function errorHandler(err, req, reply) {
   // Errors marked "expose" carry a message written for users, even when 5xx.
   return reply.code(code).send({
     error: code >= 500 && !err.expose ? 'Something went wrong on our side' : err.message,
-  });
-}
-
-function securityHeaders(app) {
-  app.addHook('onSend', async (req, reply, payload) => {
-    reply.header('X-Content-Type-Options', 'nosniff');
-    if (req.url.startsWith('/branding/')) return payload; // keeps its own sandbox policy
-    reply.header('X-Frame-Options', 'DENY');
-    reply.header('Referrer-Policy', 'same-origin');
-    reply.header('Content-Security-Policy', [
-      "default-src 'self'",
-      "connect-src 'self'",
-      "img-src 'self' data:",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com", // inline widths on meters
-      'font-src https://fonts.gstatic.com',
-      "frame-ancestors 'none'",
-    ].join('; '));
-    return payload;
   });
 }
 
@@ -110,6 +95,14 @@ async function buildServer(name, setup) {
   securityHeaders(app);
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
+  // Both portals serve the same local favicon, including the browser's implicit request.
+  for (const [name, type] of [['favicon.svg', 'image/svg+xml'], ['favicon.ico', 'image/x-icon']]) {
+    const image = fs.readFileSync(web('shared') + '/' + name);
+    app.get('/' + name, async (req, reply) => reply
+      .header('Cache-Control', 'public, max-age=86400')
+      .type(type)
+      .send(image));
+  }
   // Public: the sign-in page shows the product name before anyone is signed in.
   app.get('/api/brand', async () => ({ name: config.brand.name, osIcons: osIcons(), scheme: currentScheme() }));
   // Liveness for Docker/monitoring: the process runs and the database answers.
@@ -131,10 +124,12 @@ const customer = await buildServer('customer', async (app) => {
   await app.register(websocket, { options: { maxPayload: 16 * 1024 * 1024 } });
   await app.register(authPlugin, { scope: 'customer' });
   await app.register(vmRoutes);
+  await app.register(customerPublications);
   await app.register(consoleRoutes);
   await app.register(vpnRoutes);
 
-  await app.register(fastifyStatic, { root: web('customer') });
+  htmlPages(app, web('customer'));
+  await app.register(fastifyStatic, { root: web('customer'), allowedPath: (p) => !p.toLowerCase().endsWith('.html') });
   await app.register(fastifyStatic, { root: web('shared'), prefix: '/shared/', decorateReply: false });
   await app.register(fastifyStatic, { root: webauthnBrowser, prefix: '/vendor/webauthn/', decorateReply: false });
   if (fs.existsSync(brandingDir)) await brandingFiles(app);
@@ -150,8 +145,10 @@ const customer = await buildServer('customer', async (app) => {
 const admin = await buildServer('admin', async (app) => {
   await app.register(authPlugin, { scope: 'admin' });
   await app.register(adminRoutes);
+  await app.register(adminPublications);
 
-  await app.register(fastifyStatic, { root: web('admin') });
+  htmlPages(app, web('admin'));
+  await app.register(fastifyStatic, { root: web('admin'), allowedPath: (p) => !p.toLowerCase().endsWith('.html') });
   await app.register(fastifyStatic, { root: web('shared'), prefix: '/shared/', decorateReply: false });
   await app.register(fastifyStatic, { root: webauthnBrowser, prefix: '/vendor/webauthn/', decorateReply: false });
   if (fs.existsSync(brandingDir)) await brandingFiles(app);
@@ -162,6 +159,7 @@ bootstrapAdmin(admin.log);
 startExpiryScheduler(admin.log);
 startUpdateTracker(admin.log);
 startSetupCheckScheduler(admin.log);
+startPublicationWorker();
 
 await customer.listen({ port: config.port, host: config.host });
 await admin.listen({ port: config.adminPort, host: config.adminHost });

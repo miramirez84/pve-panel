@@ -1,7 +1,8 @@
-import { icon } from '/shared/icons.js';
-import { renderSecurity } from '/shared/twofa.js';
-import { renderPasskeys } from '/shared/passkeys.js';
-import { applyScheme } from '/shared/icons.js';
+import { icon } from '/shared/icons.js?v=20261101-4';
+import { renderSecurity } from '/shared/twofa.js?v=20261101-4';
+import { renderAdminPublications, clearPublicationViews } from '/shared/publications.js?v=20261101-4';
+import { renderPasskeys } from '/shared/passkeys.js?v=20261101-4';
+import { applyScheme } from '/shared/icons.js?v=20261101-4';
 
 // Administration area: assign servers, manage customers, read the activity log.
 // Receives the shared helpers from app.js so it behaves like the rest of the panel.
@@ -23,7 +24,16 @@ const ACTION_LABELS = {
   admin_grant: 'Granted admin rights',
   admin_revoke: 'Removed admin rights',
   admin_vm_assign: 'Assigned server',
+  admin_vm_update: 'Updated server assignment',
   admin_vm_unassign: 'Unassigned server',
+  admin_vm_missing_removed: 'Removed missing server from panel',
+  admin_ssh_access_retired: 'Retired customer SSH access',
+  ssh_key_added: 'Added SSH key',
+  ssh_key_deleted: 'Deleted SSH key',
+  ssh_key_installed: 'Installed SSH key',
+  ssh_key_removed: 'Removed SSH key',
+  ssh_password_disabled: 'Disabled SSH password',
+  ssh_password_enabled: 'Enabled SSH password',
   admin_vm_rename: 'Renamed server',
   admin_login: 'Signed in to administration',
   admin_login_failed: 'Failed administration sign-in',
@@ -99,7 +109,7 @@ export function generatePassword(length = 16) {
 
 export function createAdmin({ root, api, toast, fail, confirmAction, promptText, esc, getMe, onAbout }) {
   const st = {
-    tab: 'servers', users: [], vms: [], audit: [], filter: '', newUser: null,
+    tab: location.hash.startsWith('#publications/') ? 'publications' : 'servers', users: [], vms: [], audit: [], filter: '', newUser: null,
     templates: [], storages: {}, vpn: null,
   };
   const gb = (mb) => `${+(mb / 1024).toFixed(1)} GB`;
@@ -113,6 +123,8 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
     try {
       if (st.tab === 'servers') {
         [st.vms, st.users] = await Promise.all([api('/api/admin/vms'), api('/api/admin/users')]);
+      } else if (st.tab === 'publications') {
+        // This component loads its review list and per-VPS settings itself.
       } else if (st.tab === 'users') {
         [st.users, st.email] = await Promise.all([api('/api/admin/users'), api('/api/admin/settings/email')]);
         if (!quiet) setTimeout(watchDeletions);
@@ -152,6 +164,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
   function render() {
     const tabs = [['servers', 'Servers'], ['users', 'Customers'], ['templates', 'Templates'], ['vpn', 'VPN'], ['activity', 'Activity'], ['account', 'Your account'], ['settings', 'Settings'], ['setup', 'Setup check'], ['about', 'About']];
     const count = (id) => (id === 'setup' && st.setupProblems ? ` <span class="tab-count" title="Problems found">${st.setupProblems}</span>` : '');
+    tabs.splice(2, 0, ['publications', 'Web publications']);
     root.innerHTML = `
       <div class="admin-inner">
         <h1>Administration</h1>
@@ -164,6 +177,8 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
   }
 
   function renderTab() {
+    clearPublicationViews();
+    if (st.tab === 'publications') renderAdminPublications(root.querySelector('#admin-body'));
     if (st.tab === 'servers') renderServers();
     if (st.tab === 'users') renderUsers();
     if (st.tab === 'templates') renderTemplates();
@@ -192,7 +207,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       <div class="table-wrap">
         <table class="table">
           <thead><tr>
-            <th>ID</th><th>Name in Proxmox</th><th>Node</th><th>Customer</th><th>Name shown to customer</th><th><span class="sr-only">Actions</span></th>
+            <th>ID</th><th>Name in Proxmox</th><th>Node</th><th>Customer</th><th>Name shown to customer</th><th>SSH user</th><th><span class="sr-only">Actions</span></th>
           </tr></thead>
           <tbody id="vm-rows"></tbody>
         </table>
@@ -203,7 +218,8 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
   /** Power and delete buttons, only for servers assigned to a customer. */
   function serverActions(v) {
-    if (!v.userId || v.status === 'missing') return '';
+    if (!v.userId) return '';
+    if (v.status === 'missing') return '<button class="btn small" data-server-action="unassign">Remove from panel</button>';
     const idle = v.state === 'ready' || v.state === 'failed';
     const on = v.status === 'running';
     const b = (action, ic, label, enabled, cls = '') =>
@@ -214,6 +230,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       ${b('reboot', 'restart', 'Restart', idle && on && v.state === 'ready')}
       ${b('stop', 'stop', 'Force stop', idle && on && v.state === 'ready')}
       ${b('expiry', 'clock', 'Expiry', true)}
+      <button class="btn small" data-server-action="unassign" ${idle ? '' : 'disabled'}>Unassign</button>
       ${b('delete', 'trash', 'Delete server', idle, 'danger')}
     </span>`;
   }
@@ -245,6 +262,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
   };
 
   async function serverAction(vm, action) {
+    if (action === 'unassign') { await unassignServer(vm); return; }
     if (action === 'expiry') { editServerExpiry(vm); return; }
     if (action === 'delete') {
       const answer = await promptText(`Type ${vm.vmid} to delete “${vm.name}” of ${vm.owner}`, {
@@ -317,9 +335,13 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
           <input data-label value="${esc(v.label ?? '')}" placeholder="${esc(v.name || `Server ${v.vmid}`)}"
                  maxlength="80" aria-label="Name shown to customer for server ${v.vmid}" ${v.userId ? '' : 'disabled'}>
         </td>
+        <td>
+          <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
+                 class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId ? '' : 'disabled'}>
+        </td>
         <td class="actions">${serverActions(v)}</td>
       </tr>`).join('')
-      : `<tr><td colspan="6" class="muted">No servers match “${esc(st.filter)}”.</td></tr>`;
+      : `<tr><td colspan="7" class="muted">No servers match “${esc(st.filter)}”.</td></tr>`;
   }
 
   async function saveAssignment(row) {
@@ -327,29 +349,50 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
     const vm = st.vms.find((v) => v.vmid === vmid);
     const select = row.querySelector('[data-owner]');
     const input = row.querySelector('[data-label]');
+    const sshInput = row.querySelector('[data-ssh-user]');
     const userId = select.value ? Number(select.value) : null;
     const label = input.value.trim();
+    const sshUser = sshInput.value.trim();
 
-    select.disabled = input.disabled = true;
+    select.disabled = input.disabled = sshInput.disabled = true;
     try {
       if (!userId) {
-        await api(`/api/admin/vms/${vmid}`, { method: 'DELETE' });
-        Object.assign(vm, { userId: null, owner: null, label: null });
-        toast(`Server ${vmid} unassigned`);
-        if (vm.status === 'missing') st.vms = st.vms.filter((v) => v !== vm);
+        await unassignServer(vm);
       } else {
         const res = await api(`/api/admin/vms/${vmid}`, {
           method: 'PUT',
-          body: label ? { userId, label } : { userId },
+          body: { userId, ...(label ? { label } : {}), ...(sshUser ? { sshUser } : {}) },
         });
         const ownerChanged = vm.userId !== userId;
-        Object.assign(vm, { userId, owner: res.owner, label: res.label });
+        Object.assign(vm, { userId, owner: res.owner, label: res.label, sshUser: res.sshUser });
         toast(ownerChanged ? `Server ${vmid} assigned to ${res.owner}` : 'Name saved');
       }
     } catch (err) {
       fail(err);
     }
     renderServerRows();
+  }
+
+  const unassigning = new Set();
+  async function unassignServer(vm) {
+    if (unassigning.has(vm.vmid)) return;
+    unassigning.add(vm.vmid);
+    try {
+      const missing = vm.status === 'missing';
+      const message = missing
+        ? `Remove the panel record for missing VM ${vm.vmid} of ${vm.owner}? Proxmox absence will be checked again. This removes only the assignment and installed-key records, without changing the customer account, saved keys, backups or other VMs. No guest SSH cleanup is possible; restored copies may retain access.`
+        : `Unassign VM ${vm.vmid} “${vm.name}” from ${vm.owner}? ` + (vm.sshUser
+        ? `For SSH user ${vm.sshUser}, this removes panel-managed keys and disables password sign-in, with a protected backup inside the VM. The VM must be running with its guest agent available. External keys, other login methods and existing sessions remain; administrator accounts are preserved. `
+        : '') + 'The VM and its disks are kept. The customer account and its other VMs are kept.';
+      if (!(await confirmAction(message, missing ? 'Remove from panel' : 'Unassign'))) return;
+      const result = await api(`/api/admin/vms/${vm.vmid}/unassign`, {
+        method: 'POST', body: { userId: vm.userId, sshUser: vm.sshUser || '', ...(missing ? { missing: true } : {}) },
+      });
+      toast(`Server ${vm.vmid} unassigned`);
+      if (result.externalKeysRemain) toast(`VM ${vm.vmid} is now unassigned. External SSH keys remain for this user; review them separately. Existing SSH sessions are still open.`, 'warn');
+      await load({ quiet: true });
+    } catch (err) { fail(err); }
+    finally { unassigning.delete(vm.vmid); renderServerRows(); }
   }
 
   // ---- customers --------------------------------------------------------
@@ -1524,11 +1567,11 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       return;
     }
     const row = e.target.closest('tr[data-vmid]');
-    if (row && (e.target.matches('[data-owner]') || e.target.matches('[data-label]'))) saveAssignment(row);
+    if (row && (e.target.matches('[data-owner]') || e.target.matches('[data-label]') || e.target.matches('[data-ssh-user]'))) saveAssignment(row);
   });
 
   root.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.matches('[data-label]')) e.target.blur(); // blur fires "change"
+    if (e.key === 'Enter' && e.target.matches('[data-label], [data-ssh-user]')) e.target.blur(); // blur fires "change"
   });
 
   root.addEventListener('input', (e) => {

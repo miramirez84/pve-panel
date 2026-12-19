@@ -12,6 +12,9 @@ import { tailscaleStatus, connectTailscale, disconnectTailscale } from '../tails
 import { versionInfo } from '../version.js';
 import { expiryInfo, expirySettings, customerExtend } from '../expiry.js';
 import { updateInfo, startUpdates, refreshForServer } from '../winupdate.js';
+import {
+  listKeys, addKey, deleteKey, accessInfo, installKey, removeKey, setPasswordAccess,
+} from '../sshkeys.js';
 
 const ownedByUser = db.prepare('SELECT * FROM vms WHERE vmid = ? AND user_id = ?');
 const listForUser = db.prepare('SELECT * FROM vms WHERE user_id = ? ORDER BY vmid');
@@ -174,6 +177,30 @@ export default async function vmRoutes(app) {
     };
   });
 
+  // Public keys belong to the account and can be installed on any assigned VM
+  // for which the operator enabled a specific Linux login user.
+  app.get('/api/account/ssh-keys', async (req) => listKeys(req.account.id));
+
+  app.post('/api/account/ssh-keys', {
+    config: { rateLimit: { max: 20, timeWindow: '1 hour' } },
+    schema: {
+      body: {
+        type: 'object', required: ['name', 'publicKey'], additionalProperties: false,
+        properties: {
+          name: { type: 'string', minLength: 1, maxLength: 80 },
+          publicKey: { type: 'string', minLength: 40, maxLength: 16000 },
+        },
+      },
+    },
+  }, async (req, reply) => reply.code(201).send(addKey(req, req.body.name, req.body.publicKey)));
+
+  app.delete('/api/account/ssh-keys/:keyId', async (req, reply) => {
+    const keyId = Number(req.params.keyId);
+    if (!Number.isInteger(keyId) || keyId < 1) throw notFound();
+    deleteKey(req, keyId);
+    return reply.code(204).send();
+  });
+
   app.get('/api/templates', async (req, reply) => {
     if (!req.account.can_create) return reply.code(403).send({ error: 'Creating servers is not enabled for your account' });
     return offeredTemplates();
@@ -328,6 +355,39 @@ export default async function vmRoutes(app) {
   });
 
   app.delete('/api/vms/:vmid/tailscale', async (req) => disconnectTailscale(req, Number(req.params.vmid)));
+
+  // ---- SSH access (Linux QEMU + guest agent) -------------------------------
+  app.get('/api/vms/:vmid/ssh-access', async (req) => {
+    const vmid = Number(req.params.vmid);
+    return accessInfo(req.account.id, vmid);
+  });
+
+  app.post('/api/vms/:vmid/ssh-keys/:keyId', {
+    config: { rateLimit: { max: 20, timeWindow: '1 hour' } },
+  }, async (req, reply) => {
+    await installKey(req, Number(req.params.vmid), Number(req.params.keyId));
+    return reply.code(201).send({ installed: true });
+  });
+
+  app.delete('/api/vms/:vmid/ssh-keys/:keyId', {
+    config: { rateLimit: { max: 20, timeWindow: '1 hour' } },
+  }, async (req) => {
+    await removeKey(req, Number(req.params.vmid), Number(req.params.keyId));
+    return { removed: true };
+  });
+
+  app.put('/api/vms/:vmid/ssh-password', {
+    config: { rateLimit: { max: 10, timeWindow: '1 hour' } },
+    schema: {
+      body: {
+        type: 'object', required: ['disabled'], additionalProperties: false,
+        properties: { disabled: { type: 'boolean' } },
+      },
+    },
+  }, async (req) => {
+    await setPasswordAccess(req, Number(req.params.vmid), req.body.disabled);
+    return { passwordDisabled: req.body.disabled };
+  });
 
   // Detail view
   app.get('/api/vms/:vmid', async (req) => {

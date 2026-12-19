@@ -41,7 +41,7 @@ test('invitation: one-time link, own password, old links die on resend', async (
   assert.equal(created.status, 201, created.text);
   assert.equal(created.json.invited, true);
   const mail = await waitFor(() => stack.smtp.messages.find((m) => m.to === 'mia@example.com'), { what: 'invitation' });
-  assert.match(mail.text, /two-factor/i);
+  assert.match(mail.text, /autenticación de dos factores/i);
   const token = /#invite=([A-Za-z0-9_-]+)/.exec(mail.text)[1];
 
   const c = stack.customer();

@@ -18,9 +18,9 @@ export class PveError extends Error {
   }
 }
 
-async function request(method, path, params) {
+async function request(method, path, params, signal) {
   const url = new URL(`${config.pve.url}/api2/json${path}`);
-  const init = { method, headers: { Authorization: authHeader }, dispatcher };
+  const init = { method, headers: { Authorization: authHeader }, dispatcher, ...(signal?{signal}:{}) };
 
   if (params) {
     const body = new URLSearchParams();
@@ -84,6 +84,7 @@ export async function probe(path) {
 
 export const pve = {
   get: (path, params) => request('GET', path, params),
+  getWithTimeout: (path, timeoutMs) => request('GET', path, undefined, AbortSignal.timeout(timeoutMs)),
   post: (path, params) => request('POST', path, params),
   put: (path, params) => request('PUT', path, params),
   del: (path, params) => request('DELETE', path, params),

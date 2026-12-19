@@ -1,22 +1,28 @@
 <!doctype html>
-<html lang="en">
+<html lang="es" data-customer-portal>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Console</title>
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261030-1">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261030-1">
+  <title data-i18n="Console">Console</title>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="/shared/styles.css">
-  <link rel="stylesheet" href="/console.css">
-  <script type="module" src="/console.js"></script>
+  <link rel="stylesheet" href="/shared/styles.css?v=20261101-4">
+  <link rel="stylesheet" href="/console.css?v=20261030-2">
+  <script type="module" src="/console.js?v=20261101-4"></script>
 </head>
 <body class="console-page">
   <header class="console-bar">
     <span class="led" id="console-led"></span>
-    <span id="console-title">Connecting…</span>
+    <span id="console-title" data-i18n="Connecting…">Connecting…</span>
     <span class="spacer"></span>
-    <button class="btn" id="cad" disabled>Send Ctrl+Alt+Del</button>
-    <button class="btn" id="paste" disabled>Type clipboard</button>
-    <button class="btn" id="fullscreen">Full screen</button>
+    <select id="scale-mode" class="console-scale" aria-label="Console scaling" data-i18n-aria-label="Console scaling" title="Console scaling" data-i18n-title="Console scaling">
+      <option value="actual">100%</option>
+      <option value="fit" data-i18n="Fit">Fit</option>
+    </select>
+    <button class="btn" id="cad" disabled data-i18n="Send Ctrl+Alt+Del">Send Ctrl+Alt+Del</button>
+    <button class="btn" id="paste" disabled data-i18n="Type clipboard">Type clipboard</button>
+    <button class="btn" id="fullscreen" data-i18n="Full screen">Full screen</button>
   </header>
   <div id="screen"></div>
 </body>

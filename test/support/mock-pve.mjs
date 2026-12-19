@@ -158,6 +158,7 @@ export async function startMockPve({ port = 0 } = {}) {
     const u = new URL(req.url, 'http://x'); const p = u.pathname.replace('/api2/json','');
     if (req.headers.authorization !== 'PVEAPIToken=panel@pve!panel=x') return send(res, null, 401);
     // like Proxmox: the pool of a guest is only shown with Pool.Audit on that pool
+    if (p === '/cluster/resources' && cluster.resourcesFailure) return send(res, null, 503, 'Inventory unavailable');
     if (p === '/cluster/resources') return send(res, [...vms.values()].map(({cfg, pool, ...v}) => ({...v, ...(pool && 'Pool.Audit' in effective(`/pool/${pool}`) ? { pool } : {}), id:`qemu/${v.vmid}`, cpu:0.05, mem:v.maxmem/4, uptime: v.status==='running'?600:0})));
     if (p === '/version') return send(res, { version: '9.0.6', release: '9.0', repoid: 'mock' });
     if (p === '/access/permissions') { const path = u.searchParams.get('path') ?? '/'; return send(res, { [path]: effective(path) }); }
@@ -204,6 +205,7 @@ export async function startMockPve({ port = 0 } = {}) {
       if (vms.get(id).cfg.net0 && !/=/.test(vms.get(id).cfg.net0.split(',')[0])) vms.get(id).cfg.net0 = withMac(vms.get(id).cfg.net0);
       return send(res, task('qmclone', vmid, 2500, () => { delete vms.get(id).lock; })); }
     if (rest === '/config' && req.method === 'GET') return send(res, vm.cfg);
+    if (rest === '/agent/network-get-interfaces' && req.method === 'GET') return vm.interfaces?send(res,{result:vm.interfaces}):send(res,null,500,'Guest agent unavailable');
     if (rest === '/config' && req.method === 'PUT') { const b = await body(req); if (b.net0) b.net0 = withMac(b.net0); log('CONFIG', vmid, JSON.stringify(b));
       const hot = vm.status === 'running';
       for (const k of ['cores', 'memory', 'sockets']) if (b[k] !== undefined && hot && String(vm.cfg[k] ?? '') !== String(b[k])) (vm.pending ??= {})[k] = b[k];
@@ -220,7 +222,7 @@ export async function startMockPve({ port = 0 } = {}) {
       vm.status = (a==='start'||a==='reboot')?'running':'stopped'; if (a==='start'||a==='reboot') started.set(vmid, Date.now());
       if ((a==='start'||a==='reboot') && vm.wu?.stage === 'restart-required') { vm.wu.stage = 'restarting'; vm.wu.stageAt = Date.now(); }
       if (vm.pending) { vm.maxcpu = Number(vm.cfg.cores); vm.maxmem = Number(vm.cfg.memory)*2**20; delete vm.pending; log('PENDING applied', vmid); } })); }
-    if (rest === '/status/current') return send(res, { status: vm.status, cpus: vm.maxcpu, uptime: 600, mem: vm.maxmem/4, maxmem: vm.maxmem, agent: 0 });
+    if (rest === '/status/current') return send(res, { status: vm.status, cpus: vm.maxcpu, uptime: 600, mem: vm.maxmem/4, maxmem: vm.maxmem, agent: vm.cfg.agent ? 1 : 0 });
     if (rest.startsWith('/firewall')) { const b = req.method==='GET'||req.method==='DELETE' ? Object.fromEntries(u.searchParams) : await body(req);
       vm.fwRules ??= [];
       if (rest === '/firewall/rules' && req.method === 'POST') vm.fwRules.splice(Number(b.pos ?? vm.fwRules.length), 0, b);
@@ -237,6 +239,22 @@ export async function startMockPve({ port = 0 } = {}) {
       if (cmd[0] === '/bin/bash' && vmid !== 150) {
         const t = tailscaleExec(vm, vmid, cmd[2], stdin) ?? { out: '', code: 1, err: 'unknown command' };
         const pid = ++pidSeq; execs.set(String(pid), { out: t.out, at: Date.now(), code: t.code, err: t.err, script: cmd[2] }); return send(res, { pid });
+      }
+      if (cmd[0] === 'python3' && cmd[1] === '-c' && cmd[2]?.includes('PVE PANEL CUSTOMER KEYS')) {
+        const input = JSON.parse(stdin);
+        vm.sshAccess ??= { keys: [], passwordDisabled: false };
+        if (input.action === 'sync') vm.sshAccess = { ...vm.sshAccess, user: input.user, keys: input.keys };
+        if (input.action === 'password') vm.sshAccess = { ...vm.sshAccess, user: input.user, passwordDisabled: input.disabled };
+        if (input.action === 'revoke') {
+          vm.revokeCalls = (vm.revokeCalls || 0) + 1;
+          if (vm.revokeDelay) await new Promise((resolve) => setTimeout(resolve, vm.revokeDelay));
+          if (!vm.revokeFailure) vm.sshAccess = { ...vm.sshAccess, user: input.user, keys: [], passwordDisabled: true };
+          const pid = ++pidSeq;
+          execs.set(String(pid), { out: vm.revokeFailure ? '' : JSON.stringify({ ok: true, externalKeysRemain: !!vm.externalKeys }), at: Date.now(), code: vm.revokeFailure ? 1 : 0, err: '', script: 'ssh-access' });
+          return send(res, { pid });
+        }
+        const pid = ++pidSeq; execs.set(String(pid), { out: 'ok\n', at: Date.now(), code: 0, err: '', script: 'ssh-access' });
+        return send(res, { pid });
       }
       if (decoded && /PVEPANEL-WU-/.test(decoded)) {
         let out = '';

@@ -1,3 +1,4 @@
+import { t as tr, translateError, getLocale } from '/shared/i18n.js?v=20261101-4';
 // Helpers shared by the customer panel and the admin interface.
 
 export const $ = (sel, root = document) => root.querySelector(sel);
@@ -26,7 +27,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     throw new SignedOut();
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+  if (!res.ok) throw new Error(translateError(data?.error) || tr("Request failed ({0})", {0: res.status}));
   return data;
 }
 
@@ -39,7 +40,7 @@ export function toast(message, kind = 'info') {
 }
 
 export function fail(err) {
-  if (!(err instanceof SignedOut)) toast(err.message, 'error');
+  if (!(err instanceof SignedOut)) toast(translateError(err.message), 'error');
 }
 
 export function confirmAction(text, okLabel) {
@@ -59,7 +60,7 @@ function setupPrompt() {
   promptReady = true;
   // Enter in the prompt means "save", not the first button in the form ("Cancel").
   $('#prompt-input').addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== tr("Enter")) return;
     e.preventDefault();
     if (e.target.reportValidity()) $('#prompt').close('ok');
   });
@@ -69,7 +70,7 @@ function setupPrompt() {
 }
 
 export function promptText(text, {
-  value = '', hint = '', okLabel = 'Save', minLength = 0, pattern = null, danger = false, type = 'text',
+  value = '', hint = '', okLabel = tr("Save"), minLength = 0, pattern = null, danger = false, type = 'text',
 } = {}) {
   setupPrompt();
   const dialog = $('#prompt');
@@ -111,7 +112,8 @@ export const bytes = (n) => {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${units[i]}`;
+  const digits = n < 10 && i > 0 ? 1 : 0;
+  return `${new Intl.NumberFormat(getLocale(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false }).format(n)} ${units[i]}`;
 };
 export const pct = (x) => `${Math.round((x ?? 0) * 100)}%`;
 export const duration = (s) => {

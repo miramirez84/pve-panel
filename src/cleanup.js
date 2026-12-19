@@ -2,6 +2,7 @@
 
 import { db, audit } from './db.js';
 import { config } from './config.js';
+import { assertNoWebExposure, assertNoCustomerWebExposure } from './publications.js';
 import { pve, clusterGuests, guestPath, waitTask, invalidateGuestCache } from './pve.js';
 import { removeNetwork, guestsUsingVnet } from './network.js';
 import { syncGateway } from './vpn.js';
@@ -25,6 +26,7 @@ export function isProtected(vmid, guest) {
  */
 export async function destroyServer(actor, vmid) {
   const guest = (await clusterGuests(true)).get(vmid);
+  assertNoWebExposure(vmid);
   if (isProtected(vmid, guest)) throw new CleanupError(403, `Server ${vmid} is protected and can't be deleted here`);
 
   if (guest) {
@@ -76,6 +78,7 @@ export async function deletionPlan(userId) {
  * every step is safe to run again.
  */
 export function startCustomerDeletion(req, userId, { keepAssigned = false, keepNetwork = false } = {}) {
+  assertNoCustomerWebExposure(userId);
   const user = db.prepare('SELECT id, email, deleting, deletion_error FROM users WHERE id = ?').get(userId);
   if (!user) throw new CleanupError(404, 'User not found');
   if (user.deleting && !user.deletion_error) throw new CleanupError(409, 'This customer is already being deleted');

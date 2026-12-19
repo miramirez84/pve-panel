@@ -6,6 +6,7 @@ import { db } from './db.js';
 import { config } from './config.js';
 import { seal, open } from './secrets.js';
 import { schemeColors } from './appearance.js';
+import { createInvitationMessage } from './invitation-message.js';
 
 const KEY = 'email';
 const PURPOSE = 'smtp-password';
@@ -83,7 +84,11 @@ function getTransport() {
     requireTLS: s.security === 'starttls',    // refuse to continue without STARTTLS (usually 587)
     ignoreTLS: s.security === 'none',
     auth: s.username ? { user: s.username, pass } : undefined,
-    tls: { minVersion: 'TLSv1.2' },           // certificates are always verified
+    tls: {
+      minVersion: 'TLSv1.2',                 // certificates are always verified
+      // Allow a private SMTP address while checking the certificate's public name.
+      ...(process.env.SMTP_TLS_SERVERNAME ? { servername: process.env.SMTP_TLS_SERVERNAME } : {}),
+    },
     connectionTimeout: 15_000,
     greetingTimeout: 15_000,
     socketTimeout: 30_000,
@@ -96,6 +101,9 @@ function sender() {
   const name = (s.fromName || config.brand.name).replace(/["\r\n]/g, '');
   return `"${name}" <${s.fromAddress}>`;
 }
+
+/** Checks TLS and authentication without sending a message. */
+export const verifyEmailConnection = () => getTransport().verify();
 
 /** Sends a message; throws with a readable reason when the server refuses. */
 export async function sendMail({ to, subject, text, html }) {
@@ -134,48 +142,10 @@ ${footer ? `<p style="margin:22px 0 0;font-size:13px;color:#5a6878">${footer}</p
  * set a password or, with single sign-on only, how to sign in.
  */
 export function invitationMessage({ email, link, expiresHours, requireTotp, sso, passwordLogin, isAdmin }) {
-  const s = emailSettings();
-  const brand = config.brand.name;
-  const panel = s.panelUrl;
-  const steps = [];
-  const text = [];
-
-  const intro = `You now have access to ${brand}${isAdmin ? ' as an administrator' : ''}, where you can manage your servers.`;
-  text.push('Hello,', '', intro, '', `Panel: ${panel}`, `Your sign-in email: ${email}`, '');
-  steps.push(esc(intro));
-  steps.push(`<strong>Panel:</strong> <a href="${esc(panel)}">${esc(panel)}</a><br><strong>Your sign-in email:</strong> ${esc(email)}`);
-
-  if (passwordLogin && link) {
-    const days = Math.round(expiresHours / 24);
-    const line = `To get started, set your password with this personal link. It works once and expires in ${days} day${days === 1 ? '' : 's'}.`;
-    text.push(line, link, '');
-    steps.push(esc(line));
-  }
-  if (sso) {
-    const line = passwordLogin
-      ? `You can also sign in with "${sso}".`
-      : `Sign in with "${sso}" on the panel, using your usual company account.`;
-    text.push(line, '');
-    steps.push(esc(line));
-  }
-  if (requireTotp) {
-    const line = 'At your first sign-in you set up two-factor authentication: have an authenticator app (for example Google or Microsoft Authenticator) ready on your phone.';
-    text.push(line, '');
-    steps.push(esc(line));
-  }
-  const footer = "If you didn't expect this email, you can ignore it; nothing happens without the link.";
-  text.push(footer);
-
-  return {
-    subject: `Your access to ${brand}`,
-    text: text.join('\n'),
-    html: layout({
-      title: `Welcome to ${brand}`,
-      paragraphs: steps,
-      button: passwordLogin && link ? { href: link, label: 'Set your password' } : { href: panel, label: `Open ${brand}` },
-      footer: esc(footer),
-    }),
-  };
+  return createInvitationMessage({
+    email, link, expiresHours, requireTotp, sso, passwordLogin, isAdmin,
+    brand: config.brand.name, panel: emailSettings().panelUrl, ...schemeColors(),
+  });
 }
 
 export function testMessage(to) {

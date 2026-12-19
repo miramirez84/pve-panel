@@ -1,10 +1,11 @@
 import {
   $, esc, api, toast, fail, confirmAction, promptText, SignedOut, setUnauthorizedHandler,
-} from '/shared/ui.js';
-import { createAdmin } from '/admin.js';
-import { brandMark, applyBrand } from '/shared/icons.js';
-import { signInSecondStep } from '/shared/twofa.js';
-import { prepareSignIn, resumeSso } from '/shared/signin.js';
+} from '/shared/ui.js?v=20261101-4';
+import { createAdmin } from '/admin.js?v=20261203-2';
+import { clearPublicationViews } from '/shared/publications.js?v=20261101-4';
+import { brandMark, applyBrand } from '/shared/icons.js?v=20261101-4';
+import { signInSecondStep } from '/shared/twofa.js?v=20261101-4';
+import { prepareSignIn, resumeSso } from '/shared/signin.js?v=20261101-4';
 
 applyBrand('Administration');
 document.querySelectorAll('[data-brand-mark]').forEach((el) => { el.innerHTML = brandMark(26); });
@@ -24,6 +25,7 @@ const signInReady = prepareSignIn($('#login-form'), {
 });
 
 async function showLogin() {
+  clearPublicationViews();
   $('#app-view').hidden = true;
   $('#login-view').hidden = false;
   resetLogin();
@@ -105,6 +107,10 @@ $('#logout').addEventListener('click', async () => {
   showLogin();
 });
 
-api('/api/auth/me').then(start).catch((err) => {
-  if (!(err instanceof SignedOut)) showLogin();
+api('/api/auth/session').then((session) => {
+  if (session.authenticated) start(session.user);
+  else showLogin();
+}).catch((err) => {
+  showLogin();
+  fail(err);
 });
