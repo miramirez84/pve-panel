@@ -64,3 +64,17 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 14
+
+  docker-validation:
+    name: Docker image and synthetic migration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build preserved and candidate images; validate migration and isolated runtime
+        run: node scripts/ci/validate-docker.mjs
