@@ -1,6 +1,6 @@
-import { renderCustomerPublications as renderClient, clearCustomerPublications } from './customer-publications.js?v=20261101-4';
-import { api, esc, fail, toast, confirmAction } from './ui.js?v=20261101-4';
-import { t } from './i18n.js?v=20261101-4';
+import { renderCustomerPublications as renderClient, clearCustomerPublications } from './customer-publications.js?v=20261219-1';
+import { api, esc, fail, toast, confirmAction } from './ui.js?v=20261219-1';
+import { t } from './i18n.js?v=20261219-1';
 
 let generation = 0; let mounted;
 export function clearPublicationViews() {

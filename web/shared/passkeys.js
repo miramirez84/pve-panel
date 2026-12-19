@@ -1,9 +1,9 @@
-import { t as tr, translateError, getLocale } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError, getLocale } from '/shared/i18n.js?v=20261219-1';
 // Passkeys in the browser: sign-in, and the "Passkeys" card on the account page.
 // Uses @simplewebauthn/browser (served by the panel under /vendor/webauthn/).
 
 import { startRegistration, startAuthentication, browserSupportsWebAuthn } from '/vendor/webauthn/index.js';
-import { api, esc, toast, fail, confirmAction, promptText } from '/shared/ui.js?v=20261101-4';
+import { api, esc, toast, fail, confirmAction, promptText } from '/shared/ui.js?v=20261219-1';
 
 /** Can this browser use passkeys here (needs WebAuthn and a secure context)? */
 export const passkeysSupported = () => window.isSecureContext && browserSupportsWebAuthn();

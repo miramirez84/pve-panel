@@ -2,6 +2,13 @@
 
 # PVE Panel
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="website/static/img/logo-dark.png">
+  <img width="560" alt="PVE Panel logo" src="website/static/img/logo.png">
+</picture>
+
+
+
 ### A modern self-service portal for Proxmox VE
 
 Give users a clean, secure interface to manage **only their own virtual machines and containers** — without exposing the Proxmox VE interface or API credentials.
@@ -11,6 +18,7 @@ Give users a clean, secure interface to manage **only their own virtual machines
 [![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 [![OIDC](https://img.shields.io/badge/Auth-OIDC%20%2B%202FA-6C63FF)](#-authentication)
 [![GHCR](https://img.shields.io/badge/Image-ghcr.io-181717?logo=github)](https://github.com/sebastianflint/pve-panel/pkgs/container/pve-panel)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/sebastianflint/pve-panel?label=Release)](https://github.com/sebastianflint/pve-panel/releases)
 [![Build & tests](https://github.com/sebastianflint/pve-panel/actions/workflows/docker-publish.yml/badge.svg?branch=main)](https://github.com/sebastianflint/pve-panel/actions/workflows/docker-publish.yml)
 [![CodeQL](https://github.com/sebastianflint/pve-panel/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/sebastianflint/pve-panel/actions/workflows/codeql.yml)
@@ -27,6 +35,7 @@ Give users a clean, secure interface to manage **only their own virtual machines
 [Versions](#-versions--updates) ·
 [Security](#️-security-model) ·
 [AI use](#-ai-assisted-development) ·
+[License](#-license) ·
 [Documentation](https://sebastianflint.github.io/pve-panel/)
 
 </div>
@@ -118,6 +127,8 @@ PVE Panel was built with substantial help from an AI assistant (**Claude by Anth
 - View provisioning progress and actionable failure messages
 - Manage personal VPN devices
 - Connect servers to a personal Tailscale network
+- Back up, restore and download single files from backups (Proxmox Backup Server)
+- Create LXC containers from the images offered by the administrator
 - Manage their own two-factor authentication and passkeys
 - See which panel version they're using
 
@@ -285,6 +296,39 @@ pveum acl modify /storage/VMStorage \
 ```
 
 Newly provisioned servers are automatically added to the pool defined by `PVE_POOL`.
+
+### Rights per feature
+
+Add only what you use. The **Setup check** in the admin portal checks exactly these and shows the command for anything missing.
+
+| Feature | Path | Privileges |
+|---|---|---|
+| Basics | `/pool/customers` | `VM.Audit VM.PowerMgmt VM.Console VM.Snapshot VM.Snapshot.Rollback VM.GuestAgent.Audit`¹ |
+| Customers create servers | `/pool/customers`, `/pool/templates`, `/storage/<disk storage>` | see above |
+| Containers from images (LXC) | `/storage/<image storage>` (e.g. `/storage/local`) | `Datastore.Audit` |
+| Windows templates, Tailscale, Windows updates | `/pool/customers` | `VM.GuestAgent.Unrestricted`¹ |
+| Customer networks | `/sdn` (inherited by `/sdn/zones/<zone>`) | `SDN.Audit SDN.Allocate SDN.Use` |
+| WireGuard VPN | `/vms/<gateway VMID>` | `VM.Audit VM.GuestAgent.Unrestricted`¹ |
+| Backups | `/pool/customers`, `/storage/<backup storage>` | `VM.Backup VM.Config.HWType VM.Config.CDROM` · `Datastore.AllocateSpace Datastore.Audit` |
+| Setup check sees the datacenter firewall (optional) | `/` with `--propagate 0` | `Sys.Audit` |
+
+¹ Proxmox VE 8: `VM.Monitor` instead of `VM.GuestAgent.*`.
+
+```bash
+# Customer networks
+pveum role add PanelNetwork --privs "SDN.Audit SDN.Allocate SDN.Use"
+pveum acl modify /sdn --users panel@pve --roles PanelNetwork
+
+# WireGuard gateway (VMID 150)
+pveum role add PanelGateway --privs "VM.Audit VM.GuestAgent.Unrestricted"
+pveum acl modify /vms/150 --users panel@pve --roles PanelGateway
+
+# Optional, read-only: lets the setup check see the datacenter firewall
+pveum role add PanelAudit --privs "Sys.Audit"
+pveum acl modify / --users panel@pve --roles PanelAudit --propagate 0
+```
+
+Full list with explanations: [Prepare Proxmox VE](https://sebastianflint.github.io/pve-panel/docs/installation/proxmox).
 
 ---
 
@@ -730,6 +774,35 @@ The customer list shows *Invitation pending* or *Invitation expired* until the u
 
 ---
 
+## 💾 Server backups
+
+Customers back up their servers to a **Proxmox Backup Server** (or any Proxmox backup storage) — and get single files back without restoring the whole server.
+
+```text
+Back up now ─┐                         ┌─ Restore (current state backed up first, re-isolated, started again)
+Daily/weekly ─┴─ queue ─ vzdump ─ PBS ─┤
+                                       └─ Browse files ─ download a file or a folder as .zip
+```
+
+- **Back up now**, **automatic daily/weekly backups** with rotation, **restore**, **delete**
+- **Browse files** in a backup and download them — straight from the browser (needs PBS)
+- limits per server (default and per customer); restores are checked against the customer's plan
+- **privacy:** customers only see backups made since the server became theirs — a reused VM ID never shows someone else's backups
+- your own Proxmox backup jobs are shown as *By your provider* (restorable, not deletable)
+- the panel uses the Proxmox API only; it never holds PBS credentials
+
+Switch it on under **Settings → Backups** after adding the rights:
+
+```bash
+pveum role modify PanelCustomer --append 1 --privs "VM.Backup VM.Config.HWType VM.Config.CDROM"
+pveum role add PanelBackup --privs "Datastore.AllocateSpace Datastore.Audit"
+pveum acl modify /storage/pbs --users panel@pve --roles PanelBackup
+```
+
+Details: [Backups](https://sebastianflint.github.io/pve-panel/docs/features/backups).
+
+---
+
 ## 🪟 Windows updates
 
 Customers install the latest Windows updates from the server page — **Updates** tab:
@@ -860,6 +933,22 @@ PVE Panel applies:
 - memory
 - network configuration
 - disk expansion
+
+---
+
+## 📦 Container images (LXC)
+
+Besides VM templates, customers can create **containers** straight from the images Proxmox downloads (*node → local → CT Templates*, e.g. `debian-13-standard`). Nothing to prepare.
+
+- Offer an image in **Templates → Container images (LXC)**: name, disk storage, minimum disk, nesting
+- always **unprivileged**; sign-in as `root` with password and/or SSH key
+- joins the customer's private network and is **isolated like a VM** (firewall, IP and MAC filter)
+- counted against the plan; resize, reinstall, snapshots, console, backups and restores work
+- not for containers: Windows, Tailscale and Windows updates through the panel (no guest agent)
+
+Extra right: `Datastore.Audit` on the storage with the images (e.g. `/storage/local`).
+
+Details: [Templates and container images](https://sebastianflint.github.io/pve-panel/docs/guides/templates#container-images-lxc).
 
 ---
 
@@ -1102,6 +1191,12 @@ Five color schemes — **Harbor** (default), **Forest**, **Ember**, **Orchid**, 
 
 ![Color schemes](docs/screenshots/color-schemes.png)
 
+### Logo
+
+Both portals show the PVE Panel logo next to the product name — on the sign-in pages, in the sidebar and in the admin bar — and use it as the browser tab and home screen icon. The letter follows the color scheme, so the logo fits every scheme in light and dark mode.
+
+To use **your own logo** instead (for example with your own `PANEL_NAME`), put `logo.svg` (or `logo.png` / `logo.webp`) into the branding folder (see below). It replaces the logo in both portals and in the browser tab. A square or slightly wide image works best; it's shown 28–32 px high.
+
 ### Own OS icons
 
 Windows and Linux servers are shown with neutral built-in glyphs. To use your own icons, place any of these files in the branding folder:
@@ -1121,7 +1216,7 @@ volumes:
 BRANDING_DIR=/app/branding
 ```
 
-Only these file names are served, with a strict sandbox policy. Make sure you're allowed to use the images you add.
+Only these file names (`logo.*`, `os-windows.*`, `os-linux.*`) are served, with a strict sandbox policy. Make sure you're allowed to use the images you add.
 
 ---
 
@@ -1147,6 +1242,8 @@ Only these file names are served, with a strict sandbox policy. Make sure you're
 │   ├── setupcheck.js
 │   ├── appearance.js
 │   ├── winupdate.js
+│   ├── backups.js
+│   ├── containers.js
 │   ├── oidc.js
 │   ├── vpn.js
 │   ├── agent.js
@@ -1191,6 +1288,7 @@ Only these file names are served, with a strict sandbox policy. Make sure you're
 ├── docker-compose.yml
 ├── Caddyfile
 ├── example.env
+├── LICENSE
 └── package.json
 ```
 
@@ -1344,7 +1442,6 @@ Details: [Tests and quality](https://sebastianflint.github.io/pve-panel/docs/ref
 Potential future improvements include:
 
 - Cross-node placement
-- Integrated backup management
 - Customer-managed firewall rules
 - Additional lifecycle automation
 - PostgreSQL support for multi-instance deployments
@@ -1419,6 +1516,16 @@ Before using it in a production or internet-facing environment:
 - back up the database
 - validate firewall rules
 - keep Proxmox, Node.js and dependencies up to date
+
+---
+
+## 📄 License
+
+PVE Panel is released under the **[MIT License](LICENSE)** — © 2026 Sebastian Flint.
+
+You may use, copy, modify, distribute and sell it, also in commercial and closed-source setups, as long as the copyright notice and the license text stay included. The software comes **without any warranty**: you run it at your own risk (see *Project status* above).
+
+Third-party components keep their own licenses (MIT, ISC, BSD, Apache-2.0, BlueOak-1.0.0 and others; the browser console noVNC is MPL-2.0). Details: [License](https://sebastianflint.github.io/pve-panel/docs/about/license).
 
 ---
 

@@ -1,8 +1,10 @@
 {
   "name": "pve-panel",
-  "version": "1.12.3",
+  "version": "1.16.0-egeek.1",
   "description": "Customer self-service control panel for Proxmox VE",
   "private": true,
+  "license": "MIT",
+  "author": "Sebastian Flint",
   "type": "module",
   "main": "src/server.js",
   "repository": {

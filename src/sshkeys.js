@@ -270,6 +270,7 @@ async function setPasswordAccessUnlocked(req, vmid, disabled) {
 // so a customer's in-flight install/password change cannot race retirement.
 const accessBusy = new Set();
 export function assertSshAccessIdle(vmid) {
+  if (db.prepare("SELECT 1 FROM backup_jobs WHERE vmid=? AND state IN ('queued','running')").get(vmid)) throw new SshAccessError(409, 'Wait for the backup or restore to finish');
   if (accessBusy.has(vmid)) throw new SshAccessError(409, 'SSH access is being changed; try again when it finishes');
 }
 async function withAccessLock(vmid, action) {

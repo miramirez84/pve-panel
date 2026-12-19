@@ -1,19 +1,19 @@
-import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261219-1';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
-} from '/shared/ui.js?v=20261101-4';
-import { icon, osIcon, brandMark, applyBrand } from '/shared/icons.js?v=20261101-4';
-import { netMap } from '/netmap.js?v=20261101-4';
-import { signInSecondStep, renderSecurity } from '/shared/twofa.js?v=20261101-4';
-import { prepareSignIn, resumeSso } from '/shared/signin.js?v=20261101-4';
-import { renderPasskeys } from '/shared/passkeys.js?v=20261101-4';
+} from '/shared/ui.js?v=20261219-1';
+import { icon, osIcon, brandMark, applyBrand } from '/shared/icons.js?v=20261219-1';
+import { netMap } from '/netmap.js?v=20261219-1';
+import { signInSecondStep, renderSecurity } from '/shared/twofa.js?v=20261219-1';
+import { prepareSignIn, resumeSso } from '/shared/signin.js?v=20261219-1';
+import { renderPasskeys } from '/shared/passkeys.js?v=20261219-1';
 import RFB from '/novnc/core/rfb.js';
-import { renderCustomerPublications, clearPublicationViews } from '/shared/publications.js?v=20261101-4';
+import { renderCustomerPublications, clearPublicationViews } from '/shared/publications.js?v=20261219-1';
 
 initLanguageControls();
 const brandReady = applyBrand();
-document.querySelectorAll('[data-brand-mark]').forEach((el) => { el.innerHTML = brandMark(30); });
+document.querySelectorAll('[data-brand-mark]').forEach((el) => { el.innerHTML = brandMark(32); });
 
 setUnauthorizedHandler(() => showLogin());
 
@@ -61,6 +61,12 @@ function closeEmbeddedConsole() {
 }
 
 function resetAccountState() {
+  const restoreDialog = document.querySelector('#restore-dialog');
+  if (restoreDialog?.open) restoreDialog.close('cancel');
+  clearTimeout(state.bkTimer);
+  state.bkTimer = null;
+  state.backups = null;
+  state.browse = null;
   clearPublicationViews();
   closeEmbeddedConsole();
   clearInterval(state.poll);
@@ -334,7 +340,7 @@ function renderHome() {
       </section>
       ${n ? `
         <section class="server-list">
-          <h2 class="h2">${tr("Servers")}</h2>
+          <h2 class="h2">${icon("server",{size:18,cls:"head-icon"})}${tr("Servers")}</h2>
           <ul class="rows">${state.vms.map(serverRow).join('')}</ul>
         </section>` : ''}
     </div>`;
@@ -420,10 +426,11 @@ function renderDetail() {
     vm.memoryMb ? tr("{0} memory", {0: bytes(vm.memoryMb * 1024 * 1024)}) : null,
   ].filter(Boolean).join(', ');
   const tabs = [['overview', tr("Overview"), 'chart'], ['snapshots', tr("Snapshots"), 'camera'], ['console', tr("Console"), 'terminal']];
-  if (vm.osFamily === 'linux') tabs.push(['ssh', tr("SSH access"), 'key']);
+  if (vm.osFamily === 'linux' && vm.type !== 'lxc') tabs.push(['ssh', tr("SSH access"), 'key']);
   tabs.push(['publications', tr('Domains and websites'), 'link']);
-  if (state.account.tailscale) tabs.push(['remote', tr("Remote access"), 'link']);
+  if (state.account.tailscale && vm.type !== 'lxc') tabs.push(['remote', tr("Remote access"), 'link']);
   if (vm.osFamily === 'windows') tabs.push(['updates', tr("Updates"), 'download']);
+  if (state.account.backups) tabs.push(['backups', tr('Backups'), 'archive']);
 
   $('#detail').innerHTML = `
     <div class="page${state.tab === 'console' ? ' page-console' : ''}">
@@ -463,6 +470,7 @@ function renderTab() {
   if (state.tab === 'console') renderConsole(body);
   if (state.tab === 'remote') renderRemote(body);
   if (state.tab === 'updates') renderUpdates(body);
+  if (state.tab === 'backups') { state.browse = null; renderBackups(body); }
   if (state.tab === 'ssh') renderSshAccess(body);
   if (state.tab === 'publications') renderCustomerPublications(body, state.selected);
 }
@@ -515,12 +523,12 @@ function renderOverview(body) {
 
   body.innerHTML = `
     <dl class="specs">
-      <div><dt>${tr("Server ID")}</dt><dd class="mono">${vm.vmid}</dd></div>
-      <div><dt>${tr("Operating system")}</dt><dd>${esc(OS_NAMES[vm.os] ?? vm.os ?? '–')}</dd></div>
-      <div><dt>${tr("CPU cores")}</dt><dd>${vm.cores ?? '–'}</dd></div>
-      <div><dt>${tr("Memory")}</dt><dd>${vm.memoryMb ? bytes(vm.memoryMb * 1024 * 1024) : bytes(vm.maxmem)}</dd></div>
-      <div><dt>${tr("Disk")}</dt><dd>${bytes(vm.maxdisk)}</dd></div>
-      <div class="wide"><dt>${tr("IP addresses")}</dt><dd>${ips}</dd></div>
+      <div><dt>${specIcon("hash")}${tr("Server ID")}</dt><dd class="mono">${vm.vmid}</dd></div>
+      <div><dt>${specIcon("linux")}${tr("Operating system")}</dt><dd>${esc(OS_NAMES[vm.os] ?? vm.os ?? '–')}</dd></div>
+      <div><dt>${specIcon("cpu")}${tr("CPU cores")}</dt><dd>${vm.cores ?? '–'}</dd></div>
+      <div><dt>${specIcon("memory")}${tr("Memory")}</dt><dd>${vm.memoryMb ? bytes(vm.memoryMb * 1024 * 1024) : bytes(vm.maxmem)}</dd></div>
+      <div><dt>${specIcon("disk")}${tr("Disk")}</dt><dd>${bytes(vm.maxdisk)}</dd></div>
+      <div class="wide"><dt>${specIcon("globe")}${tr("IP addresses")}</dt><dd>${ips}</dd></div>
     </dl>
     ${vm.pendingSize ? `
       <div class="notice warn size-pending">
@@ -531,7 +539,7 @@ function renderOverview(body) {
       <div class="row size-row"><button class="btn" data-resize>${icon('server')}<span>${tr("Change size…")}</span></button></div>` : ''}
 
     <div class="section-head">
-      <h2>${tr("Usage")}</h2>
+      <h2>${icon("chart",{size:18,cls:"head-icon"})}${tr("Usage")}</h2>
       <div class="segmented" role="group" aria-label="${tr("Time range")}">
         ${[['hour', tr('1 hour')], ['day', tr('1 day')], ['week', tr('1 week')], ['month', tr('1 month')]].map(([tf, label]) =>
           `<button data-tf="${tf}" aria-pressed="${state.timeframe === tf}">${label}</button>`).join('')}
@@ -578,12 +586,24 @@ async function loadCharts() {
   } catch (err) { fail(err); }
 }
 
+/** OS tile for an image choice: Windows, Linux, or a container. */
+const imageIcon = (t) => {
+  const os = t.setup === 'windows' ? 'windows' : 'linux';
+  return `<span class="os-tile choice-ico os-${os}">${t.kind === 'container' ? icon('layers', { size: 18 }) : osIcon(os, 18)}</span>`;
+};
+
+/** A small tinted icon tile in front of a fact (server page). */
+const specIcon = (name) => `<span class="spec-ico">${icon(name, { size: 18 })}</span>`;
+
 /** Minimal dependency-free SVG area/line chart. */
 function chart(title, current, series, fixedMax, legend) {
   const W = 300, H = 90;
   const all = series.flat().filter((v) => v != null);
   const max = fixedMax ?? Math.max(1, ...all) * 1.1;
   const colors = ['var(--chart-a)', 'var(--chart-b)'];
+  const gid = `g${Math.random().toString(36).slice(2, 8)}`;
+  const defs = `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="var(--chart-a)" stop-opacity="0.24"/><stop offset="1" stop-color="var(--chart-a)" stop-opacity="0.02"/></linearGradient></defs>`;
 
   const paths = series.map((values, i) => {
     const n = values.length;
@@ -596,14 +616,14 @@ function chart(title, current, series, fixedMax, legend) {
       d += `${d ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
     });
     if (!d) return '';
-    const area = i === 0 ? `<path d="${d}L${W},${H}L0,${H}Z" fill="${colors[i]}" opacity="0.12"/>` : '';
-    return `${area}<path d="${d}" fill="none" stroke="${colors[i]}" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+    const area = i === 0 ? `<path d="${d}L${W},${H}L0,${H}Z" fill="url(#${gid})"/>` : '';
+    return `${area}<path d="${d}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
   }).join('');
 
   return `
     <figure class="chart" style="margin:0">
       <h3>${esc(title)} <span>${esc(current)}</span></h3>
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${tr("{4} over time", {4: esc(title)})}">${paths}</svg>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${tr("{4} over time", {4: esc(title)})}">${defs}${paths}</svg>
       ${legend ? `<div class="legend">${legend.map((l, i) => `<span><i style="background:${colors[i]}"></i>${esc(l)}</span>`).join('')}</div>` : ''}
     </figure>`;
 }
@@ -1065,7 +1085,8 @@ function renderCreate() {
               <label class="choice">
                 <input type="radio" name="templateId" value="${t.id}" ${t === first ? 'checked' : ''}
                        ${t.minDiskGb > left.diskGb ? 'disabled' : ''}>
-                <span><strong>${esc(t.name)}</strong>
+                ${imageIcon(t)}
+                <span><strong>${esc(t.name)}${t.kind === 'container' ? ` <span class="tag choice-tag">${tr("Container")}</span>` : ''}</strong>
                 <span class="muted">${tr("Needs at least {4} GB disk", {4: t.minDiskGb})}</span></span>
               </label>`).join('')}
           </div>
@@ -1097,11 +1118,11 @@ function renderCreate() {
                      placeholder="web01" autocomplete="off">
               <span class="hint" id="hostname-hint">${tr("Lowercase letters, numbers and hyphens.")}</span>
             </label>
-            <label data-os="linux">${tr("Username")}
+            <label data-os="cloudinit">${tr("Username")}
               <input name="username" required maxlength="32" pattern="[a-z_][a-z0-9_\\-]*"
-                     value="${esc(first.setup === 'windows' ? 'admin' : (first.defaultUser || 'admin'))}" autocomplete="off">
+                     value="${esc(first.setup !== 'cloudinit' ? 'admin' : (first.defaultUser || 'admin'))}" autocomplete="off">
             </label>
-            <div data-os="windows" class="fixed-user">
+            <div data-os="windows container" class="fixed-user">
               <span class="label">${tr("User")}</span>
               <span class="mono" id="windows-user"></span>
             </div>
@@ -1111,10 +1132,10 @@ function renderCreate() {
               <input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password">
               <button type="button" class="btn" data-generate>${tr("Generate")}</button>
             </span>
-            <span class="hint" data-os="linux">${tr("At least 12 characters. Leave empty if you only want to sign in with an SSH key.")}</span>
+            <span class="hint" data-os="cloudinit container">${tr("At least 12 characters. Leave empty if you only want to sign in with an SSH key.")}</span>
             <span class="hint" data-os="windows">${tr("At least 12 characters with three of: lowercase, uppercase, numbers, symbols.")}</span>
           </label>
-          <label data-os="linux">${tr("SSH public keys")}
+          <label data-os="cloudinit container">${tr("SSH public keys")}
             <textarea name="sshKeys" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea>
             <span class="hint">${tr("Optional. One key per line.")}</span>
           </label>
@@ -1130,17 +1151,20 @@ function renderCreate() {
   applyTemplateMode($('#create-form'), first);
 }
 
-/** Shows the fields that apply to the chosen image (cloud-init vs Windows). */
+const findTemplate = (value) => state.templates.find((t) => String(t.id) === String(value));
+
+/** Shows the fields that apply to the chosen image: cloud-init, Windows or container. */
 function applyTemplateMode(form, tpl) {
-  const windows = tpl.setup === 'windows';
+  const mode = tpl.setup;                 // cloudinit | windows | container
+  const windows = mode === 'windows';
   form.querySelectorAll('[data-os]').forEach((el) => {
-    const hide = el.dataset.os !== (windows ? 'windows' : 'linux');
+    const hide = !el.dataset.os.split(' ').includes(mode);
     el.hidden = hide;
     // Disabled fields are skipped by browser validation. Without this, a hidden
     // field with an invalid value blocks the form without any visible message.
     el.querySelectorAll('input, textarea, select').forEach((f) => { f.disabled = hide; });
   });
-  form.username.required = !windows;
+  form.username.required = mode === 'cloudinit';
   form.password.required = windows;
   if (form.hostname) {
     form.hostname.maxLength = windows ? 15 : 63;
@@ -1148,16 +1172,16 @@ function applyTemplateMode(form, tpl) {
       ? tr("Lowercase letters, numbers and hyphens, at most 15 characters.")
       : tr("Lowercase letters, numbers and hyphens.");
   }
-  form.querySelector('#windows-user').textContent = windows ? tpl.defaultUser : '';
+  form.querySelector('#windows-user').textContent = mode === 'cloudinit' ? '' : tpl.defaultUser;
 }
 
 function onTemplateChange(form) {
-  const tpl = state.templates.find((t) => t.id === Number(form.templateId.value));
+  const tpl = findTemplate(form.templateId.value);
   if (!tpl) return;
   const disk = form.diskGb;
   disk.min = tpl.minDiskGb;
   if (Number(disk.value) < tpl.minDiskGb) disk.value = tpl.minDiskGb;
-  if (!form.username.dataset.edited && tpl.setup !== 'windows') form.username.value = tpl.defaultUser || 'admin';
+  if (!form.username.dataset.edited && tpl.setup === 'cloudinit') form.username.value = tpl.defaultUser || 'admin';
   applyTemplateMode(form, tpl);
 }
 
@@ -1259,6 +1283,246 @@ $('#detail').addEventListener('submit', async (e) => {
     toast(tr("Installing Windows updates"));
     renderUpdates($('#tab-body'));
   } catch (err) { fail(err); b.disabled = false; }
+});
+
+// ---------- backups ----------------------------------------------------------
+const KIND_TEXT = { manual: 'Made by you', scheduled: 'Automatic', 'before-restore': 'Before a restore', provider: 'By your provider' };
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const pad2 = (n) => String(n).padStart(2, '0');
+const enc = encodeURIComponent;
+
+/** A schedule in the browser's time → UTC (what the panel stores). */
+function scheduleToUtc(frequency, weekday, time) {
+  const [h, m] = time.split(':').map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  if (frequency === 'weekly') d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7));
+  return { weekday: d.getUTCDay(), hour: d.getUTCHours(), minute: d.getUTCMinutes() };
+}
+function scheduleFromUtc(s) {
+  const d = new Date();
+  d.setUTCHours(s.hour, s.minute, 0, 0);
+  if (s.frequency === 'weekly') d.setUTCDate(d.getUTCDate() + ((s.weekday - d.getUTCDay() + 7) % 7));
+  return { weekday: d.getDay(), time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}` };
+}
+
+async function renderBackups(body) {
+  const vmid = state.selected;
+  if (state.browse) return renderBrowse(body);
+  if (!body.querySelector('.backups')) body.innerHTML = `<p class="muted">${tr("Loading backups…")}</p>`;
+  let b;
+  try { b = await api(`/api/vms/${vmid}/backups`); } catch (err) { body.innerHTML = ''; return fail(err); }
+  if (vmid !== state.selected || state.tab !== 'backups' || state.view !== 'server' || state.browse) return;
+  clearTimeout(state.bkTimer);
+  state.backups = b;
+  if (!b.available) {
+    body.innerHTML = `<div class="backups"><p class="muted">${tr("Backups are not available for your account. Ask your provider.")}</p></div>`;
+    return;
+  }
+  const j = b.job;
+  const working = j && ['queued', 'running'].includes(j.state);
+  const room = b.used < b.max;
+  const sch = b.schedule ? { ...b.schedule, ...scheduleFromUtc(b.schedule) } : null;
+  const freq = sch?.frequency ?? 'off';
+  body.innerHTML = `
+    <div class="backups">
+      <div class="section-head backups-head">
+        <div>
+          <h2>${tr("Backups")}</h2>
+          <p class="muted small">${tr("Backup usage: {0} of {1}. A full copy is kept outside the server.",{0:b.used,1:b.max})}</p>
+        </div>
+        <button class="btn primary" data-backup-now ${working || !room ? 'disabled' : ''}>${icon('archive')}<span>${tr("Back up now")}</span></button>
+      </div>
+      ${b.error ? `<div class="notice warn"><p>${esc(b.error)}</p></div>` : ''}
+      ${working ? `<div class="notice backup-progress"><p class="progress-step"><span class="spinner" aria-hidden="true"></span>
+          ${esc(j.action === 'restore' ? tr("Restoring: {0}",{0:translateError(j.step ?? "starting")}) : translateError(j.step ?? "Backing up"))}…</p>
+          <p class="muted small">${j.action === 'restore'
+            ? tr("The server is not usable until the restore has finished. You can leave this page.")
+            : tr("The server keeps running. You can leave this page; the backup continues.")}</p></div>` : ''}
+      ${!working && j?.state === 'failed' ? `<div class="notice warn"><p><strong>${j.action === "restore" ? tr("The last restore failed:") : tr("The last backup failed:")}</strong> ${esc(j.error ?? '')}</p></div>` : ''}
+      ${!room && !working ? `<p class="muted small">${tr("All your backups for this server are in use. Delete one to make a new backup.")}</p>` : ''}
+      ${b.backups.length ? `
+        <ul class="snap-list backup-list">
+          ${b.backups.map((x) => `
+            <li data-backup="${esc(x.id)}">
+              <div class="grow">
+                <div><strong>${esc(new Date(x.time).toLocaleString())}</strong>
+                  <span class="tag">${esc(tr(KIND_TEXT[x.kind] ?? x.kind))}</span>
+                  ${x.protected ? `<span class="tag">${tr("Protected")}</span>` : ''}
+                  ${x.verified === 'failed' ? `<span class="tag warn">${tr("Verification failed")}</span>` : ''}</div>
+                <div class="muted small">${x.size ? esc(bytes(x.size)) : ''}${x.verified === 'ok' ? ` · ${tr('verified')}` : ''}</div>
+              </div>
+              ${b.fileRestore ? `<button class="btn" data-backup-browse ${working ? 'disabled' : ''}>${icon('folder', { size: 16 })}<span>${tr("Browse files")}</span></button>` : ''}
+              ${b.restore ? `<button class="btn" data-backup-restore ${working ? 'disabled' : ''}>${tr("Restore")}</button>` : ''}
+              ${x.deletable ? `<button class="btn danger" data-backup-delete ${working ? 'disabled' : ''}>${tr("Delete")}</button>` : ''}
+            </li>`).join('')}
+        </ul>` : `<p class="muted">${tr("No backups yet.")}</p>`}
+
+      ${b.schedulesAllowed ? `
+        <form id="backup-schedule" class="schedule-form">
+          <h3 class="small-head">${tr("Automatic backups")}</h3>
+          <div class="schedule-grid">
+            <label>How often
+              <select name="frequency">
+                <option value="off" ${freq === 'off' ? 'selected' : ''}>${tr("Off")}</option>
+                <option value="daily" ${freq === 'daily' ? 'selected' : ''}>${tr("Every day")}</option>
+                <option value="weekly" ${freq === 'weekly' ? 'selected' : ''}>${tr("Every week")}</option>
+              </select>
+            </label>
+            <label data-sched="weekly" ${freq === 'weekly' ? '' : 'hidden'}>Day
+              <select name="weekday">${DAYS.map((d, i) => `<option value="${i}" ${(sch?.weekday ?? 0) === i ? 'selected' : ''}>${tr(d)}</option>`).join('')}</select>
+            </label>
+            <label data-sched="on" ${freq === 'off' ? 'hidden' : ''}>${tr("Time")} <input type="time" name="time" value="${esc(sch?.time ?? '03:00')}" required></label>
+            <label data-sched="on" ${freq === 'off' ? 'hidden' : ''}>${tr("Keep the newest")} <input type="number" name="keep" min="1" max="${b.max}" value="${sch?.keep ?? Math.min(3, b.max)}" required></label>
+            <button class="btn">${tr("Save")}</button>
+          </div>
+          <p class="muted small">${sch
+            ? `${tr("Next automatic backup:")} <strong>${esc(new Date(sch.nextRunAt).toLocaleString())}</strong>${tr(". Older automatic backups are deleted; the ones you make yourself are kept.")}`
+            : tr("The newest automatic backups are kept; older ones are deleted. The ones you make yourself are never deleted automatically.")}
+            ${tr("Times are in your time zone.")}</p>
+          ${sch?.lastError ? `<p class="small warn-text">${tr("Last automatic backup:")} ${esc(sch.lastError)}</p>` : ''}
+        </form>` : ''}
+    </div>`;
+  if (working) state.bkTimer = setTimeout(() => { if (state.tab === 'backups') renderBackups($('#tab-body')); }, 3000);
+}
+
+async function renderBrowse(body) {
+  const vmid = state.selected;
+  const br = state.browse;
+  const here = br.stack.at(-1);
+  body.innerHTML = `
+    <div class="backups">
+      <div class="section-head">
+        <div>
+          <h2>${tr("Files in the backup of {0}",{0:esc(new Date(br.time).toLocaleString(getLocale()))})}</h2>
+          <nav class="file-crumbs" aria-label="Folder">${br.stack.map((c, i) => (i === br.stack.length - 1
+            ? `<span>${esc(c.name)}</span>` : `<button class="linklike" data-browse-up="${i}">${esc(c.name)}</button>`)).join(`<span class="muted">/</span>`)}</nav>
+        </div>
+        <button class="btn ghost" data-browse-close>${icon('back', { size: 16 })}<span>${tr("Back to backups")}</span></button>
+      </div>
+      <p class="muted"><span class="spinner" aria-hidden="true"></span> Opening the backup… The first time can take up to a minute.</p>
+    </div>`;
+  let entries;
+  try {
+    entries = await api(`/api/vms/${vmid}/backups/files?id=${enc(br.volid)}${here.path ? `&path=${enc(here.path)}` : ''}`);
+  } catch (err) {
+    if (state.browse !== br) return;
+    body.querySelector('.backups > p').outerHTML = `<div class="notice warn"><p>${esc(err.message)}</p></div>`;
+    return;
+  }
+  if (state.browse !== br || state.tab !== 'backups' || vmid !== state.selected) return;
+  const link = (e, folder) => `/api/vms/${vmid}/backups/download?id=${enc(br.volid)}&path=${enc(e.path)}${folder ? '&folder=1' : ''}`;
+  body.querySelector('.backups > p').outerHTML = entries.length ? `
+    <ul class="snap-list file-list">
+      ${entries.map((e, i) => `
+        <li>
+          <span class="file-icon">${icon(e.type === 'folder' ? 'folder' : 'file', { size: 18 })}</span>
+          <div class="grow">
+            ${e.type === 'folder' ? `<button class="linklike file-name" data-browse-into="${i}">${esc(e.name)}</button>` : `<span class="file-name">${esc(e.name)}</span>`}
+            <div class="muted small">${e.type === 'file' && e.size !== null ? esc(bytes(e.size)) : ''}${e.mtime ? `${e.type === 'file' ? ' · ' : ''}${esc(new Date(e.mtime * 1000).toLocaleString())}` : ''}</div>
+          </div>
+          ${e.type === 'file' ? `<a class="btn" href="${link(e)}" download>${icon('download', { size: 16 })}<span>${tr("Download")}</span></a>` : ''}
+          ${e.type === 'folder' && br.stack.length > 1 ? `<a class="btn" href="${link(e, true)}" download>${icon('download', { size: 16 })}<span>${tr("Download as .zip")}</span></a>` : ''}
+        </li>`).join('')}
+    </ul>` : `<p class="muted">${tr("This folder is empty.")}</p>`;
+  br.entries = entries;
+}
+
+function restoreDialog(backup) {
+  const vm = state.detail;
+  const b = state.backups;
+  const dialog = $('#restore-dialog');
+  const form = dialog.querySelector('form');
+  $('#rs-text').innerHTML = tr("Everything on {0} is replaced by the backup of {1}, including snapshots. The server is stopped for the restore.",{0:esc(vm.name),1:esc(new Date(backup.time).toLocaleString(getLocale()))});
+  const room = b.used < b.max;
+  form.backupFirst.checked = room;
+  form.backupFirst.disabled = !room;
+  $('#rs-first-hint').textContent = room
+    ? tr("So you can go back if the restore is not what you wanted. It uses one of your backups.")
+    : tr("Not possible: all your backups are in use. Delete one first if you want this.");
+  form.start.checked = vm.status === 'running';
+  dialog.returnValue = '';
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'
+      ? { backupFirst: form.backupFirst.checked, start: form.start.checked } : null), { once: true });
+  });
+}
+
+$('#detail').addEventListener('click', async (e) => {
+  const t = e.target.closest('button');
+  if (!t || state.tab !== 'backups') return;
+  const vmid = state.selected;
+  const body = $('#tab-body');
+  const id = t.closest('[data-backup]')?.dataset.backup;
+  const backup = state.backups?.backups.find((x) => x.id === id);
+
+  if (t.hasAttribute('data-backup-now')) {
+    t.disabled = true;
+    try {
+      await api(`/api/vms/${vmid}/backups`, { method: 'POST' });
+      toast(tr("Backup started"));
+    } catch (err) { fail(err); }
+    renderBackups(body);
+  }
+  if (t.hasAttribute('data-backup-delete') && backup) {
+    if (!(await confirmAction(tr("Delete the backup of {0}? This cannot be undone.",{0:new Date(backup.time).toLocaleString(getLocale())}), tr("Delete")))) return;
+    t.disabled = true;
+    try {
+      await api(`/api/vms/${vmid}/backups?id=${enc(id)}`, { method: 'DELETE' });
+      toast(tr("Backup deleted"));
+    } catch (err) { fail(err); }
+    renderBackups(body);
+  }
+  if (t.hasAttribute('data-backup-restore') && backup) {
+    const choice = await restoreDialog(backup);
+    if (!choice) return;
+    try {
+      await api(`/api/vms/${vmid}/backups/restore`, { method: 'POST', body: { id, ...choice } });
+      toast(tr("Restore started"));
+      loadDetail();
+    } catch (err) { fail(err); }
+    renderBackups(body);
+  }
+  if (t.hasAttribute('data-backup-browse') && backup) {
+    state.browse = { volid: id, time: backup.time, stack: [{ name: tr("Backup"), path: null }] };
+    renderBrowse(body);
+  }
+  if (t.dataset.browseInto !== undefined && state.browse?.entries) {
+    const entry = state.browse.entries[Number(t.dataset.browseInto)];
+    state.browse.stack.push({ name: entry.name, path: entry.path });
+    renderBrowse(body);
+  }
+  if (t.dataset.browseUp !== undefined && state.browse) {
+    state.browse.stack = state.browse.stack.slice(0, Number(t.dataset.browseUp) + 1);
+    renderBrowse(body);
+  }
+  if (t.hasAttribute('data-browse-close')) {
+    state.browse = null;
+    renderBackups(body);
+  }
+});
+
+$('#detail').addEventListener('change', (e) => {
+  if (e.target.name !== 'frequency' || !e.target.closest('#backup-schedule')) return;
+  const f = e.target.closest('#backup-schedule');
+  f.querySelectorAll('[data-sched="on"]').forEach((el) => { el.hidden = e.target.value === 'off'; });
+  f.querySelector('[data-sched="weekly"]').hidden = e.target.value !== 'weekly';
+});
+
+$('#detail').addEventListener('submit', async (e) => {
+  if (e.target.id !== 'backup-schedule') return;
+  e.preventDefault();
+  const f = e.target;
+  const frequency = f.frequency.value;
+  const body = frequency === 'off' ? { frequency }
+    : { frequency, keep: Number(f.keep.value), ...scheduleToUtc(frequency, Number(f.weekday.value), f.time.value) };
+  if (frequency === 'daily') delete body.weekday;
+  try {
+    await api(`/api/vms/${state.selected}/backups/schedule`, { method: 'PUT', body });
+    toast(frequency === 'off' ? tr("Automatic backups are off") : tr("Automatic backups saved"));
+    renderBackups($('#tab-body'));
+  } catch (err) { fail(err); }
 });
 
 // ---------- expiry -----------------------------------------------------------
@@ -1435,6 +1699,8 @@ async function openReinstall() {
 
 function renderReinstall(vm) {
   const name = vm.name;
+  // a container is reinstalled from a container image, a VM from a VM template
+  state.templates = state.templates.filter((t) => (t.kind === 'container') === (vm.type === 'lxc'));
   const fits = (t) => !vm.diskGb || t.minDiskGb <= vm.diskGb;
   const current = state.templates.find((t) => t.id === vm.templateId && fits(t));
   const first = current ?? state.templates.find(fits);
@@ -1461,6 +1727,7 @@ function renderReinstall(vm) {
             ${state.templates.map((t) => `
               <label class="choice">
                 <input type="radio" name="templateId" value="${t.id}" ${t === first ? 'checked' : ''} ${fits(t) ? '' : 'disabled'}>
+                ${imageIcon(t)}
                 <span><strong>${esc(t.name)}</strong>
                 <span class="muted">${t.id === vm.templateId ? tr("Current image") : fits(t) ? tr("Needs at least {0} GB disk", {0: t.minDiskGb}) : tr("Needs {0} GB, more than this server has", {0: t.minDiskGb})}</span></span>
               </label>`).join('')}
@@ -1470,11 +1737,11 @@ function renderReinstall(vm) {
         <fieldset>
           <legend>${tr("New sign-in")}</legend>
           <div class="grid-2">
-            <label data-os="linux">${tr("Username")}
+            <label data-os="cloudinit">${tr("Username")}
               <input name="username" required maxlength="32" pattern="[a-z_][a-z0-9_\\-]*"
-                     value="${esc(first.setup === 'windows' ? 'admin' : (first.defaultUser || 'admin'))}" autocomplete="off">
+                     value="${esc(first.setup !== 'cloudinit' ? 'admin' : (first.defaultUser || 'admin'))}" autocomplete="off">
             </label>
-            <div data-os="windows" class="fixed-user">
+            <div data-os="windows container" class="fixed-user">
               <span class="label">${tr("User")}</span>
               <span class="mono" id="windows-user"></span>
             </div>
@@ -1484,10 +1751,10 @@ function renderReinstall(vm) {
               <input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password">
               <button type="button" class="btn" data-generate>${tr("Generate")}</button>
             </span>
-            <span class="hint" data-os="linux">${tr("At least 12 characters. Leave empty if you only want to sign in with an SSH key.")}</span>
+            <span class="hint" data-os="cloudinit container">${tr("At least 12 characters. Leave empty if you only want to sign in with an SSH key.")}</span>
             <span class="hint" data-os="windows">${tr("At least 12 characters with three of: lowercase, uppercase, numbers, symbols.")}</span>
           </label>
-          <label data-os="linux">${tr("SSH public keys")}
+          <label data-os="cloudinit container">${tr("SSH public keys")}
             <textarea name="sshKeys" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea>
             <span class="hint">${tr("Optional. One key per line.")}</span>
           </label>
@@ -1519,12 +1786,12 @@ async function submitReinstall(form) {
   err.textContent = '';
   if (form.confirm.value.trim() !== state.detail?.name) return;
   if (!form.reportValidity()) return;
-  const tpl = state.templates.find((t) => t.id === Number(form.templateId.value));
+  const tpl = findTemplate(form.templateId.value);
   const windows = tpl?.setup === 'windows';
   const body = { templateId: tpl.id };
   if (form.password.value) body.password = form.password.value;
   if (!windows) {
-    body.username = form.username.value.trim();
+    if (tpl.setup === 'cloudinit') body.username = form.username.value.trim();
     if (form.sshKeys.value.trim()) body.sshKeys = form.sshKeys.value.trim();
   }
   const button = $('#reinstall-submit');
@@ -1551,7 +1818,7 @@ async function submitCreate(form) {
     err.textContent = tr("Check {0}: {1}", {0: label, 1: bad?.validationMessage || 'the value is not valid'});
     return;
   }
-  const tpl = state.templates.find((t) => t.id === Number(form.templateId.value));
+  const tpl = findTemplate(form.templateId.value);
   const windows = tpl?.setup === 'windows';
   const password = form.password.value;
   const sshKeys = windows ? '' : form.sshKeys.value.trim();
@@ -1562,9 +1829,9 @@ async function submitCreate(form) {
     return;
   }
   const body = {
-    templateId: Number(form.templateId.value),
+    templateId: tpl.id,
     hostname: form.hostname.value.trim(),
-    ...(windows ? {} : { username: form.username.value.trim() }),
+    ...(tpl.setup === 'cloudinit' ? { username: form.username.value.trim() } : {}),
     cores: Number(form.cores.value),
     memoryMb: Number(form.memoryMb.value),
     diskGb: Number(form.diskGb.value),
@@ -1812,8 +2079,8 @@ $('#detail').addEventListener('click', (e) => {
 $('#detail').addEventListener('change', (e) => {
   const reinstall = e.target.closest('#reinstall-form');
   if (reinstall && e.target.name === 'templateId') {
-    const tpl = state.templates.find((t) => t.id === Number(e.target.value));
-    if (tpl && !reinstall.username.dataset.edited && tpl.setup !== 'windows') reinstall.username.value = tpl.defaultUser || 'admin';
+    const tpl = findTemplate(e.target.value);
+    if (tpl && !reinstall.username.dataset.edited && tpl.setup === 'cloudinit') reinstall.username.value = tpl.defaultUser || 'admin';
     if (tpl) applyTemplateMode(reinstall, tpl);
     return;
   }

@@ -1,5 +1,5 @@
-import { api, esc, toast, SignedOut } from './ui.js?v=20261101-4';
-import { t, getLocale } from './i18n.js?v=20261101-4';
+import { api, esc, toast, SignedOut } from './ui.js?v=20261219-1';
+import { t, getLocale } from './i18n.js?v=20261219-1';
 
 let disposeCurrent = () => {};
 export function clearCustomerPublications() { disposeCurrent(); disposeCurrent=()=>{}; }

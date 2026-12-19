@@ -1,5 +1,7 @@
 // A customer installs Windows updates from the server page.
 import { test, expect } from '@playwright/test';
+// Upstream assertions exercise the English variant; Spanish has dedicated coverage.
+test.beforeEach(async ({page}) => { await page.addInitScript(() => localStorage.setItem('pve-panel-language','en')); });
 
 const pve = (path, init = {}) => fetch(`${process.env.E2E_MOCK_URL}/api2/json${path}`, {
   ...init, headers: { authorization: 'PVEAPIToken=panel@pve!panel=x', ...(init.headers ?? {}) },

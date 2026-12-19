@@ -1,5 +1,7 @@
 // The admin picks a color scheme; the customer portal shows it.
 import { test, expect } from '@playwright/test';
+// Upstream assertions exercise the English variant; Spanish has dedicated coverage.
+test.beforeEach(async ({page}) => { await page.addInitScript(() => localStorage.setItem('pve-panel-language','en')); });
 
 test('a scheme chosen in Settings → Appearance reaches the customer portal', async ({ browser }) => {
   const admin = await browser.newPage();

@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261030-1">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261030-1">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261219-1">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261219-1">
   <title>Administration – Server panel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/shared/styles.css?v=20261101-4">
-  <script type="module" src="/main.js?v=20261203-2"></script>
+  <link rel="apple-touch-icon" href="/shared/apple-touch-icon.png?v=20261219-1">
+  <link rel="stylesheet" href="/shared/styles.css?v=20261219-1">
+  <script type="module" src="/main.js?v=20261219-1"></script>
 </head>
 <body class="admin-page">
   <main id="login-view" class="login admin-login" hidden>
@@ -83,6 +84,9 @@
         <label>Disk (GB) <input name="maxDiskGb" type="number" min="0" required></label>
       </div>
       <p id="limits-usage" class="muted small"></p>
+      <h3 class="small-head">Backups</h3>
+      <label>Backups per server <input name="maxBackups" type="number" min="0" max="100" placeholder="Default from Settings">
+        <span class="hint">Empty: the default under Settings, Backups. 0: no backups for this customer.</span></label>
       <h3 class="small-head">Expiry</h3>
       <div class="grid-2">
         <label>Servers expire

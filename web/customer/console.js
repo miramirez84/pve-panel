@@ -1,4 +1,4 @@
-import { t as tr, translateError, initLanguageControls } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError, initLanguageControls } from '/shared/i18n.js?v=20261219-1';
 import RFB from '/novnc/core/rfb.js';
 
 initLanguageControls();

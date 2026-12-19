@@ -1,4 +1,4 @@
-import { t as tr, translateError, getLocale } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError, getLocale } from '/shared/i18n.js?v=20261219-1';
 // Helpers shared by the customer panel and the admin interface.
 
 export const $ = (sel, root = document) => root.querySelector(sel);

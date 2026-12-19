@@ -20,6 +20,8 @@ import {
 } from '../mail.js';
 import { sendInvitation, unusablePassword, inviteState } from '../invite.js';
 import { usageOf } from '../provision.js';
+import { backupSettings, saveBackupSettings, backupStorages } from '../backups.js';
+import { containerImages, containerStorages, forgetImageCache } from '../containers.js';
 import { networkOf, allNetworks } from '../network.js';
 import { adminOverview, removeDevice, syncGateway } from '../vpn.js';
 import { config } from '../config.js';
@@ -46,7 +48,7 @@ export default async function adminRoutes(app) {
              u.oidc_issuer AS ssoIssuer, u.oidc_subject IS NOT NULL AS ssoLinked,
              (SELECT COUNT(*) FROM passkeys p WHERE p.user_id = u.id) AS passkeyCount,
              u.expiry_mode AS expiryMode, u.expiry_days AS expiryDays, u.expiry_date AS expiryDate,
-             u.expiry_self_extend AS expirySelfExtend,
+             u.expiry_self_extend AS expirySelfExtend, u.max_backups AS maxBackups,
              u.password_set, u.invite_token_hash, u.invite_expires, u.invited_at,
              COUNT(v.vmid) AS servers
       FROM users u LEFT JOIN vms v ON v.user_id = u.id
@@ -181,6 +183,7 @@ export default async function adminRoutes(app) {
           expiryDays: { type: 'integer', minimum: 1, maximum: 3650 },
           expiryDate: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
           expirySelfExtend: { type: 'boolean' },
+          maxBackups: { type: ['integer', 'null'], minimum: 0, maximum: 100 },
         },
       },
     },
@@ -202,6 +205,10 @@ export default async function adminRoutes(app) {
     if (typeof isAdmin === 'boolean') {
       db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').run(isAdmin ? 1 : 0, id);
       audit(req, null, isAdmin ? 'admin_grant' : 'admin_revoke', { email: user.email });
+    }
+    if ('maxBackups' in req.body) {
+      db.prepare('UPDATE users SET max_backups = ? WHERE id = ?').run(req.body.maxBackups, id);
+      audit(req, null, 'admin_backup_limit', { email: user.email, maxBackups: req.body.maxBackups });
     }
     if (typeof req.body.totpRequired === 'boolean') {
       db.prepare('UPDATE users SET totp_required = ? WHERE id = ?').run(req.body.totpRequired ? 1 : 0, id);
@@ -402,6 +409,26 @@ export default async function adminRoutes(app) {
   });
 
   // ---- Settings: Windows updates through the panel -----------------------------
+  app.get('/api/admin/settings/backups', async () => ({ settings: backupSettings(), storages: await backupStorages() }));
+  app.put('/api/admin/settings/backups', {
+    schema: {
+      body: {
+        type: 'object', additionalProperties: false,
+        properties: {
+          enabled: { type: 'boolean' },
+          storage: { type: 'string', maxLength: 100, pattern: '^[A-Za-z0-9._-]*$' },
+          maxPerServer: { type: 'integer', minimum: 1, maximum: 100 },
+          schedules: { type: 'boolean' },
+          keepAfterDelete: { type: 'boolean' },
+        },
+      },
+    },
+  }, async (req) => {
+    const settings = saveBackupSettings(req.body);
+    audit(req, null, 'admin_backup_settings', settings);
+    return settings;
+  });
+
   app.get('/api/admin/settings/winupdates', async () => ({ enabled: updatesEnabled() }));
   app.put('/api/admin/settings/winupdates', {
     schema: { body: { type: 'object', required: ['enabled'], additionalProperties: false, properties: { enabled: { type: 'boolean' } } } },
@@ -547,7 +574,67 @@ export default async function adminRoutes(app) {
         setup: row?.setup ?? (/^win/.test(g.name ?? '') ? 'windows' : 'cloudinit'),
       };
     }).sort((a, b) => a.vmid - b.vmid);
-    return { templates: list, storages };
+    // Container images (CT templates): every image file, and whether it is offered
+    const offeredCt = db.prepare('SELECT * FROM ct_templates').all();
+    const [images, ctStorages] = await Promise.all([containerImages({ force: true }), containerStorages()]);
+    const containers = images.map((i) => {
+      const row = offeredCt.find((r) => r.volid === i.volid && (i.shared || r.node === i.node));
+      return {
+        volid: i.volid, node: i.node, file: i.file, size: i.size, shared: i.shared,
+        offered: !!row, id: row?.id ?? null, label: row?.label ?? '', storage: row?.storage ?? '',
+        minDiskGb: row?.min_disk_gb ?? 4, bridge: row?.bridge ?? 'vmbr0', nesting: row ? !!row.nesting : true,
+      };
+    });
+    // offered images whose file is gone (deleted in Proxmox)
+    const missing = offeredCt.filter((r) => !containers.some((c) => c.id === r.id))
+      .map((r) => ({ volid: r.volid, node: r.node, id: r.id, label: r.label, missing: true }));
+    return {
+      templates: list, storages,
+      containers, missingContainers: missing, containerStorages: ctStorages, networksEnabled: config.network.enabled,
+    };
+  });
+
+  // ---- Container images (LXC) offered to customers ------------------------------
+  app.put('/api/admin/ct-templates', {
+    schema: {
+      body: {
+        type: 'object', additionalProperties: false,
+        required: ['volid', 'node', 'label', 'storage'],
+        properties: {
+          volid: { type: 'string', maxLength: 300, pattern: '^[A-Za-z0-9][\\w.-]*:vztmpl/[\\w.+-]+$' },
+          node: { type: 'string', maxLength: 64, pattern: '^[A-Za-z0-9.-]+$' },
+          label: { type: 'string', minLength: 1, maxLength: 80 },
+          storage: { type: 'string', maxLength: 100, pattern: '^[A-Za-z0-9._-]+$' },
+          minDiskGb: { type: 'integer', minimum: 1, maximum: 1024 },
+          bridge: { type: 'string', maxLength: 32, pattern: '^[A-Za-z0-9._-]+$' },
+          nesting: { type: 'boolean' },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const b = req.body;
+    const image = (await containerImages({ force: true })).find((i) => i.volid === b.volid && (i.shared || i.node === b.node));
+    if (!image) return badRequest(reply, `The image ${b.volid} doesn't exist on ${b.node}`);
+    if (!((await containerStorages())[b.node] ?? []).includes(b.storage)) {
+      return badRequest(reply, `The storage ${b.storage} can't hold containers on ${b.node} (content "Container" needed)`);
+    }
+    db.prepare(`
+      INSERT INTO ct_templates (volid, node, label, storage, min_disk_gb, bridge, nesting) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(volid, node) DO UPDATE SET label = excluded.label, storage = excluded.storage,
+        min_disk_gb = excluded.min_disk_gb, bridge = excluded.bridge, nesting = excluded.nesting
+    `).run(b.volid, b.node, b.label.trim(), b.storage, b.minDiskGb ?? 4, b.bridge ?? 'vmbr0', b.nesting === false ? 0 : 1);
+    const row = db.prepare('SELECT id FROM ct_templates WHERE volid = ? AND node = ?').get(b.volid, b.node);
+    forgetImageCache();
+    audit(req, null, 'admin_template_offer', { label: b.label, image: b.volid, node: b.node });
+    return { id: row.id };
+  });
+
+  app.delete('/api/admin/ct-templates/:id', async (req, reply) => {
+    const row = db.prepare('SELECT * FROM ct_templates WHERE id = ?').get(Number(req.params.id));
+    if (!row) return reply.code(404).send({ error: 'Not offered' });
+    db.prepare('DELETE FROM ct_templates WHERE id = ?').run(row.id);
+    audit(req, null, 'admin_template_withdraw', { label: row.label, image: row.volid });
+    return reply.code(204).send();
   });
 
   app.put('/api/admin/templates/:vmid', {

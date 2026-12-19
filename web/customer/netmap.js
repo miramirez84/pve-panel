@@ -1,10 +1,10 @@
-import { t as tr, translateError } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError } from '/shared/i18n.js?v=20261219-1';
 // The customer's network drawn as a map: their private network is the hub,
 // servers are nodes around it (coloured by status), the VPN sits on top.
 // Returns an SVG string; nodes carry data-vmid / data-open for click handling.
 
-import { esc } from '/shared/ui.js?v=20261101-4';
-import { customOsIcon } from '/shared/icons.js?v=20261101-4';
+import { esc } from '/shared/ui.js?v=20261219-1';
+import { customOsIcon } from '/shared/icons.js?v=20261219-1';
 
 const W = 720, H = 330, CX = 360, CY = 172, RX = 262, RY = 104;
 const MAX_NODES = 11;

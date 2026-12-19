@@ -1,4 +1,6 @@
 import { test, expect } from '@playwright/test';
+// Upstream assertions exercise the English variant; Spanish has dedicated coverage.
+test.beforeEach(async ({page}) => { await page.addInitScript(() => localStorage.setItem('pve-panel-language','en')); });
 
 const signIn = async (page) => {
   await page.goto(process.env.E2E_CUSTOMER_URL);

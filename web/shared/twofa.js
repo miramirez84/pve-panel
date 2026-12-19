@@ -1,9 +1,9 @@
-import { t as tr, translateError } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError } from '/shared/i18n.js?v=20261219-1';
 // Two-factor authentication screens shared by the customer panel and the admin
 // interface: the code step at sign-in, the setup wizard (QR code + first code),
 // the recovery codes screen, and the "Account" security panel.
 
-import { api, esc, toast, fail, confirmAction, promptText } from '/shared/ui.js?v=20261101-4';
+import { api, esc, toast, fail, confirmAction, promptText } from '/shared/ui.js?v=20261219-1';
 
 const CODE_INPUT = `<input name="code" required inputmode="numeric" autocomplete="one-time-code"
   class="code-input" maxlength="6" pattern="[0-9]{6}" placeholder="000000" aria-label="${tr("6-digit code")}">`;

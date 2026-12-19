@@ -1,6 +1,8 @@
 // Passkeys in a real browser, with Chromium's virtual authenticator
 // (a simulated fingerprint device). Passkeys need a domain name: localhost.
 import { test, expect } from '@playwright/test';
+// Upstream assertions exercise the English variant; Spanish has dedicated coverage.
+test.beforeEach(async ({page}) => { await page.addInitScript(() => localStorage.setItem('pve-panel-language','en')); });
 
 const url = () => process.env.E2E_CUSTOMER_URL.replace('127.0.0.1', 'localhost');
 

@@ -1,14 +1,14 @@
 import {
   $, esc, api, toast, fail, confirmAction, promptText, SignedOut, setUnauthorizedHandler,
-} from '/shared/ui.js?v=20261101-4';
-import { createAdmin } from '/admin.js?v=20261203-2';
-import { clearPublicationViews } from '/shared/publications.js?v=20261101-4';
-import { brandMark, applyBrand } from '/shared/icons.js?v=20261101-4';
-import { signInSecondStep } from '/shared/twofa.js?v=20261101-4';
-import { prepareSignIn, resumeSso } from '/shared/signin.js?v=20261101-4';
+} from '/shared/ui.js?v=20261219-1';
+import { createAdmin } from '/admin.js?v=20261219-1';
+import { clearPublicationViews } from '/shared/publications.js?v=20261219-1';
+import { brandMark, applyBrand } from '/shared/icons.js?v=20261219-1';
+import { signInSecondStep } from '/shared/twofa.js?v=20261219-1';
+import { prepareSignIn, resumeSso } from '/shared/signin.js?v=20261219-1';
 
 applyBrand('Administration');
-document.querySelectorAll('[data-brand-mark]').forEach((el) => { el.innerHTML = brandMark(26); });
+document.querySelectorAll('[data-brand-mark]').forEach((el) => { el.innerHTML = brandMark(28); });
 
 let me = null;
 

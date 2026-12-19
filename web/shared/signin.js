@@ -1,10 +1,10 @@
-import { t as tr, translateError } from '/shared/i18n.js?v=20261101-4';
+import { t as tr, translateError } from '/shared/i18n.js?v=20261219-1';
 // Sign-in page extras shared by both portals: the single sign-on button, and
 // picking up where single sign-on left off (errors, or the 2FA step).
 
-import { api, esc } from '/shared/ui.js?v=20261101-4';
-import { signInSecondStep } from '/shared/twofa.js?v=20261101-4';
-import { passkeysSupported, signInWithPasskey } from '/shared/passkeys.js?v=20261101-4';
+import { api, esc } from '/shared/ui.js?v=20261219-1';
+import { signInSecondStep } from '/shared/twofa.js?v=20261219-1';
+import { passkeysSupported, signInWithPasskey } from '/shared/passkeys.js?v=20261219-1';
 
 const SSO_ERRORS = {
   not_found: tr("There's no account for this sign-in. Ask your provider to add you."),

@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261030-1">
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261030-1">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48" href="/favicon.ico?v=20261219-1">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=20261219-1">
   <title data-i18n="Server panel">Server panel</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-  <link rel="stylesheet" href="/shared/styles.css?v=20261101-4">
-  <link rel="stylesheet" href="/shared/publication-client.css?v=20261101-4">
-  <script type="module" src="/app.js?v=20261101-4"></script>
+  <link rel="apple-touch-icon" href="/shared/apple-touch-icon.png?v=20261219-1">
+  <link rel="stylesheet" href="/shared/styles.css?v=20261219-1">
+  <link rel="stylesheet" href="/shared/publication-client.css?v=20261219-1">
+  <script type="module" src="/app.js?v=20261219-1"></script>
 </head>
 <body>
   <!-- Sign-in -->
@@ -93,6 +94,26 @@
       <div class="row end">
         <button value="cancel" class="btn ghost" data-i18n="Cancel">Cancel</button>
         <button value="ok" id="confirm-ok" class="btn danger" data-i18n="Confirm">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="restore-dialog">
+    <form method="dialog" class="limits-form">
+      <h2 class="h2" id="rs-title" data-i18n="Restore this backup?">Restore this backup?</h2>
+      <p id="rs-text"></p>
+      <label class="check" id="rs-first-wrap">
+        <input type="checkbox" name="backupFirst" checked>
+        <span>Back up the current state first
+          <span class="muted" id="rs-first-hint" data-i18n="So you can go back if the restore isn't what you wanted.">So you can go back if the restore isn't what you wanted.</span>
+        </span>
+      </label>
+      <label class="check">
+        <input type="checkbox" name="start">
+        <span data-i18n="Start the server afterwards">Start the server afterwards</span>
+      </label>
+      <div class="row end">
+        <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+        <button value="ok" class="btn danger" data-i18n="Restore">Restore</button>
       </div>
     </form>
   </dialog>

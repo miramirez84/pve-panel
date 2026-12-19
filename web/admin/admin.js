@@ -1,8 +1,8 @@
-import { icon } from '/shared/icons.js?v=20261101-4';
-import { renderSecurity } from '/shared/twofa.js?v=20261101-4';
-import { renderAdminPublications, clearPublicationViews } from '/shared/publications.js?v=20261101-4';
-import { renderPasskeys } from '/shared/passkeys.js?v=20261101-4';
-import { applyScheme } from '/shared/icons.js?v=20261101-4';
+import { icon } from '/shared/icons.js?v=20261219-1';
+import { renderSecurity } from '/shared/twofa.js?v=20261219-1';
+import { renderAdminPublications, clearPublicationViews } from '/shared/publications.js?v=20261219-1';
+import { renderPasskeys } from '/shared/passkeys.js?v=20261219-1';
+import { applyScheme } from '/shared/icons.js?v=20261219-1';
 
 // Administration area: assign servers, manage customers, read the activity log.
 // Receives the shared helpers from app.js so it behaves like the rest of the panel.
@@ -64,6 +64,17 @@ const ACTION_LABELS = {
   admin_expiry_rule: 'Changed customer expiry rule',
   admin_expiry_settings: 'Changed expiry settings',
   admin_expiry_run: 'Ran expiry check',
+  admin_backup_settings: 'Changed backup settings',
+  admin_backup_limit: 'Changed backup limit',
+  backup_create: 'Started a backup',
+  backup_created: 'Backup made',
+  backup_failed: 'Backup failed',
+  backup_delete: 'Deleted a backup',
+  backup_restore_started: 'Started a restore',
+  backup_restored: 'Restored a backup',
+  backup_restore_failed: 'Restore failed',
+  backup_schedule: 'Changed automatic backups',
+  backup_file_download: 'Downloaded a file from a backup',
   admin_setup_check: 'Ran the setup check',
   admin_setup_check_settings: 'Changed setup check alerts',
   admin_appearance: 'Changed the color scheme',
@@ -129,9 +140,9 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
         [st.users, st.email] = await Promise.all([api('/api/admin/users'), api('/api/admin/settings/email')]);
         if (!quiet) setTimeout(watchDeletions);
       } else if (st.tab === 'settings') {
-        [st.email, st.expiry, st.appearance, st.winupdates] = await Promise.all([
+        [st.email, st.expiry, st.appearance, st.winupdates, st.backups] = await Promise.all([
           api('/api/admin/settings/email'), api('/api/admin/settings/expiry'), api('/api/admin/settings/appearance'),
-          api('/api/admin/settings/winupdates'),
+          api('/api/admin/settings/winupdates'), api('/api/admin/settings/backups'),
         ]);
       } else if (st.tab === 'setup') {
         st.setup = await api('/api/admin/setup-check');
@@ -149,7 +160,9 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       } else if (st.tab === 'vpn') {
         st.vpn = await api('/api/admin/vpn');
       } else if (st.tab === 'templates') {
-        ({ templates: st.templates, storages: st.storages } = await api('/api/admin/templates'));
+        const t = await api('/api/admin/templates');
+        ({ templates: st.templates, storages: st.storages } = t);
+        st.ct = { images: t.containers ?? [], missing: t.missingContainers ?? [], storages: t.containerStorages ?? {}, networksEnabled: t.networksEnabled };
       } else {
         st.audit = await api('/api/admin/audit?limit=200');
       }
@@ -162,15 +175,16 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
   // ---- shell ------------------------------------------------------------
   function render() {
-    const tabs = [['servers', 'Servers'], ['users', 'Customers'], ['templates', 'Templates'], ['vpn', 'VPN'], ['activity', 'Activity'], ['account', 'Your account'], ['settings', 'Settings'], ['setup', 'Setup check'], ['about', 'About']];
+    const tabs = [['servers', 'Servers', 'server'], ['users', 'Customers', 'users'], ['templates', 'Templates', 'layers'], ['vpn', 'VPN', 'shield'],
+      ['activity', 'Activity', 'pulse'], ['account', 'Your account', 'user'], ['settings', 'Settings', 'gear'], ['setup', 'Setup check', 'check'], ['about', 'About', 'info']];
     const count = (id) => (id === 'setup' && st.setupProblems ? ` <span class="tab-count" title="Problems found">${st.setupProblems}</span>` : '');
     tabs.splice(2, 0, ['publications', 'Web publications']);
     root.innerHTML = `
       <div class="admin-inner">
         <h1>Administration</h1>
         <div class="tabs" role="tablist">
-          ${tabs.map(([id, label]) =>
-            `<button class="tab" role="tab" data-admin-tab="${id}" aria-selected="${st.tab === id}">${label}${count(id)}</button>`).join('')}
+          ${tabs.map(([id, label, ic]) =>
+            `<button class="tab" role="tab" data-admin-tab="${id}" aria-selected="${st.tab === id}">${icon(ic, { size: 16 })}<span>${label}</span>${count(id)}</button>`).join('')}
         </div>
         <section id="admin-body"></section>
       </div>`;
@@ -671,6 +685,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
     form.maxCores.value = fresh ? 4 : user.maxCores;
     form.maxMemoryGb.value = fresh ? 8 : +(user.maxMemoryMb / 1024).toFixed(1);
     form.maxDiskGb.value = fresh ? 100 : user.maxDiskGb;
+    form.maxBackups.value = user.maxBackups ?? '';
     const u = user.usage;
     document.getElementById('limits-usage').textContent = u
       ? `In use now: ${u.servers} servers, ${u.cores} cores, ${gb(u.memoryMb)} memory, ${u.diskGb} GB disk.`
@@ -694,6 +709,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
               ...(form.expiryMode.value === 'after_creation' ? { expiryDays: Number(form.expiryDays.value) } : {}),
               ...(form.expiryMode.value === 'fixed_date' ? { expiryDate: form.expiryDate.value } : {}),
               expirySelfExtend: form.expirySelfExtend.checked,
+              maxBackups: form.maxBackups.value === '' ? null : Number(form.maxBackups.value),
             },
           });
           toast(`Limits and expiry saved for ${user.email}`);
@@ -709,17 +725,59 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
   // ---- templates --------------------------------------------------------
   function renderTemplates() {
     const body = root.querySelector('#admin-body');
-    if (!st.templates.length) {
-      body.innerHTML = `
-        <div class="empty">
-          <h2>No templates in the cluster</h2>
-          <p class="muted">Customers create servers by cloning a Proxmox template. Prepare a VM with cloud-init,
-          convert it to a template in Proxmox and add it to the panel's pool; it then appears here.</p>
-        </div>`;
-      return;
-    }
     body.innerHTML = `
-      <p class="muted" style="margin-top:0">Customers who may create servers can choose from the templates offered here.
+      <h2 class="h2">VM templates</h2>
+      ${st.templates.length ? vmTemplatesTable() : `
+        <p class="muted">No VM templates in the cluster. Prepare a VM with cloud-init (or a sysprep'd Windows), convert it to a
+          template in Proxmox and add it to the panel's templates pool; it then appears here.</p>`}
+      <h2 class="h2">Container images (LXC)</h2>
+      ${containersTable()}`;
+  }
+
+  function containersTable() {
+    const ct = st.ct ?? { images: [], missing: [], storages: {} };
+    const size = (b) => (b ? `${(b / 2 ** 20).toFixed(0)} MB` : '');
+    return `
+      <p class="muted" style="margin-top:-4px">Images downloaded in Proxmox under <em>node → storage → CT Templates</em>
+        (e.g. Debian, Ubuntu, Alpine). Customers get an <strong>unprivileged</strong> container and sign in as <span class="mono">root</span>
+        with their password or SSH key. Containers start in seconds and use little memory, but run on the host's kernel:
+        no Windows, no own kernel modules, no Tailscale or Windows updates through the panel.</p>
+      ${ct.missing.length ? `<div class="notice warn"><p><strong>Offered but the file is gone:</strong>
+        ${ct.missing.map((m) => `${esc(m.label)} <span class="mono small">(${esc(m.volid)} on ${esc(m.node)})</span>
+          <button class="btn" data-ct-withdraw="${m.id}">Withdraw</button>`).join(' ')}</p></div>` : ''}
+      ${ct.images.length ? `
+        <div class="table-wrap">
+          <table class="table">
+            <thead><tr>
+              <th>Image in Proxmox</th><th>Offered</th><th>Name shown to customers</th><th>Disk storage</th>
+              <th>Min. disk (GB)</th>${ct.networksEnabled ? '' : '<th>Bridge</th>'}<th>Nesting</th><th><span class="sr-only">Save</span></th>
+            </tr></thead>
+            <tbody>
+              ${ct.images.map((c, i) => `
+                <tr data-ct="${i}">
+                  <td><span class="mono">${esc(c.file)}</span><br><span class="muted small">${esc(c.node)}${c.shared ? ' (shared storage)' : ''} · ${esc(c.volid.split(':')[0])} · ${esc(size(c.size))}</span></td>
+                  <td><input type="checkbox" data-f="offered" ${c.offered ? 'checked' : ''} aria-label="Offer ${esc(c.file)}"></td>
+                  <td><input data-f="label" value="${esc(c.label)}" placeholder="e.g. Debian 13 (container)" maxlength="80"></td>
+                  <td><select data-f="storage" aria-label="Disk storage for ${esc(c.file)}">
+                    ${(ct.storages[c.node] ?? []).map((s) => `<option ${s === (c.storage || 'local-lvm') ? 'selected' : ''}>${esc(s)}</option>`).join('')}
+                  </select></td>
+                  <td><input data-f="minDiskGb" type="number" min="1" max="1024" value="${esc(c.minDiskGb)}" class="narrow"></td>
+                  ${ct.networksEnabled ? '' : `<td><input data-f="bridge" value="${esc(c.bridge)}" maxlength="32" class="narrow mono"></td>`}
+                  <td><input type="checkbox" data-f="nesting" ${c.nesting ? 'checked' : ''} aria-label="Nesting for ${esc(c.file)}"></td>
+                  <td><button class="btn" data-save-ct>Save</button></td>
+                </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+        <p class="muted small"><strong>Disk storage:</strong> where the container's disk is created (content “Container”).
+          <strong>Nesting:</strong> needed by systemd in current distributions (Debian 12+, Ubuntu 24.04+); keep it on unless you have a reason.
+          ${ct.networksEnabled ? 'Containers join the customer\'s private network and are isolated like VMs.' : '<strong>Bridge:</strong> the network the container is connected to (customer networks are off).'}</p>`
+        : '<p class="muted">No container images found. Download one in Proxmox: node → local → CT Templates → Templates.</p>'}`;
+  }
+
+  function vmTemplatesTable() {
+    return `
+      <p class="muted" style="margin-top:-4px">Customers who may create servers can choose from the templates offered here.
         Linux templates are set up with cloud-init, Windows templates through the QEMU guest agent.</p>
       <div class="table-wrap">
         <table class="table">
@@ -759,6 +817,35 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
         <span class="mono">ipconfig0</span> value, e.g. <span class="mono">ip=dhcp</span>.
         <strong>Guest agent (Windows):</strong> the template must be sysprep'd with the QEMU guest agent installed and enabled;
         the panel sets the password of User (default Administrator) and the computer name.</p>`;
+  }
+
+  async function saveContainer(row) {
+    const c = st.ct.images[Number(row.dataset.ct)];
+    const field = (f) => row.querySelector(`[data-f="${f}"]`);
+    const offered = field('offered').checked;
+    const label = field('label').value.trim();
+    try {
+      if (!offered) {
+        if (c.id) await api(`/api/admin/ct-templates/${c.id}`, { method: 'DELETE' });
+        Object.assign(c, { offered: false, id: null });
+        return toast(`${c.file} is not offered`);
+      }
+      if (!label) {
+        field('label').focus();
+        return toast('Give the image a name customers will recognise', 'error');
+      }
+      const r = await api('/api/admin/ct-templates', {
+        method: 'PUT',
+        body: {
+          volid: c.volid, node: c.node, label, storage: field('storage').value,
+          minDiskGb: Number(field('minDiskGb').value) || 4,
+          ...(field('bridge') ? { bridge: field('bridge').value.trim() || 'vmbr0' } : {}),
+          nesting: field('nesting').checked,
+        },
+      });
+      Object.assign(c, { offered: true, id: r.id, label });
+      toast(`${label} is offered to customers`);
+    } catch (err) { fail(err); }
   }
 
   async function saveTemplate(row) {
@@ -928,7 +1015,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       <div class="settings">
         <section class="security-card settings-card">
           <div class="settings-head">
-            <h2 class="twofa-title">Appearance</h2>
+            <h2 class="twofa-title"><span class="title-ico">${icon('palette', { size: 18 })}</span>Appearance</h2>
             <p class="muted">The color scheme for everyone: this admin interface, the customer portal, the sign-in pages
               and emails. Each scheme has a light and a dark variant; the panel follows each device's light/dark setting.</p>
           </div>
@@ -954,7 +1041,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
         <section class="security-card settings-card">
           <div class="settings-head">
-            <h2 class="twofa-title">Email <span class="pill ${e.configured ? 'pill-running' : ''}">${e.configured ? 'Configured' : 'Not set up'}</span></h2>
+            <h2 class="twofa-title"><span class="title-ico">${icon('mail', { size: 18 })}</span>Email <span class="pill ${e.configured ? 'pill-running' : ''}">${e.configured ? 'Configured' : 'Not set up'}</span></h2>
             <p class="muted">Used to send invitations to new users. Settings are stored in the panel's database; the
               password is kept encrypted and never shown again.</p>
           </div>
@@ -996,7 +1083,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
         <section class="security-card settings-card">
           <div class="settings-head">
-            <h2 class="twofa-title">Windows updates</h2>
+            <h2 class="twofa-title"><span class="title-ico">${icon('windows', { size: 18 })}</span>Windows updates</h2>
             <p class="muted">Customers can install Windows updates on their Windows servers from the server page
               (Updates tab): security or all quality updates, optionally with a snapshot first and automatic restarts.
               Feature upgrades and previews are never installed.</p>
@@ -1007,7 +1094,41 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
         <section class="security-card settings-card">
           <div class="settings-head">
-            <h2 class="twofa-title">Server expiry</h2>
+            <h2 class="twofa-title"><span class="title-ico">${icon('archive', { size: 18 })}</span>Backups</h2>
+            <p class="muted">Customers back up their servers, restore them and — with a Proxmox Backup Server — download
+              single files from a backup (Backups tab on the server page). Backups go to the storage chosen here; the
+              panel uses the Proxmox API, so it never needs the backup server's credentials. Backups of your own Proxmox
+              backup jobs are shown to the customer too (from the day the server became theirs), but can't be deleted by them.</p>
+          </div>
+          <form id="backup-settings" class="email-form" novalidate>
+            <label class="check"><input type="checkbox" name="enabled" ${st.backups.settings.enabled ? 'checked' : ''}>
+              <span>Allow customers to make and restore backups</span></label>
+            <div class="grid-3">
+              <label>Backup storage
+                <select name="storage">
+                  <option value="">Choose…</option>
+                  ${st.backups.storages.map((x) => `<option value="${esc(x.id)}" ${x.id === st.backups.settings.storage ? 'selected' : ''}>${esc(x.id)}${x.type === 'pbs' ? ' (Proxmox Backup Server)' : x.type ? ` (${esc(x.type)})` : ''}</option>`).join('')}
+                  ${st.backups.settings.storage && !st.backups.storages.some((x) => x.id === st.backups.settings.storage)
+                    ? `<option value="${esc(st.backups.settings.storage)}" selected>${esc(st.backups.settings.storage)} (not found)</option>` : ''}
+                </select>
+                <span class="hint">Storages with the content “backup”. Browsing files needs a Proxmox Backup Server.</span>
+              </label>
+              <label>Backups per server
+                <input name="maxPerServer" type="number" min="1" max="100" value="${esc(st.backups.settings.maxPerServer)}" required>
+                <span class="hint">Made by the customer or automatically. Per customer: <em>Limits</em>.</span>
+              </label>
+            </div>
+            <label class="check"><input type="checkbox" name="schedules" ${st.backups.settings.schedules ? 'checked' : ''}>
+              <span>Automatic backups <span class="muted">Customers can back up daily or weekly; older automatic backups are rotated out.</span></span></label>
+            <label class="check"><input type="checkbox" name="keepAfterDelete" ${st.backups.settings.keepAfterDelete ? 'checked' : ''}>
+              <span>Keep backups of deleted servers <span class="muted">Otherwise the panel's backups of a server are deleted together with it.</span></span></label>
+            <div class="row"><button class="btn primary">Save</button></div>
+          </form>
+        </section>
+
+        <section class="security-card settings-card">
+          <div class="settings-head">
+            <h2 class="twofa-title"><span class="title-ico">${icon('calendar', { size: 18 })}</span>Server expiry</h2>
             <p class="muted">For customers or servers you give an expiry date (customer: <em>Limits</em>; server: the
               clock button in <em>Servers</em>). Reminders by email, stopped at expiry, deleted after the grace period —
               only servers the customer created; servers you assigned are only stopped.</p>
@@ -1041,7 +1162,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
         <section class="security-card settings-card" ${e.configured ? '' : 'hidden'}>
           <div class="settings-head">
-            <h2 class="twofa-title">Send a test email</h2>
+            <h2 class="twofa-title"><span class="title-ico">${icon('mail', { size: 18 })}</span>Send a test email</h2>
             <p class="muted">Checks the settings end to end: connection, encryption, sign-in and delivery.</p>
           </div>
           <form id="email-test" class="vpn-form" novalidate>
@@ -1093,6 +1214,23 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
         toast('Email settings saved');
         renderSettings();
       } catch (err) { fail(err); }
+    }
+    if (ev.target.id === 'backup-settings') {
+      ev.preventDefault();
+      const f = ev.target;
+      if (!f.reportValidity()) return;
+      try {
+        st.backups.settings = await api('/api/admin/settings/backups', {
+          method: 'PUT',
+          body: {
+            enabled: f.enabled.checked, storage: f.storage.value, maxPerServer: Number(f.maxPerServer.value),
+            schedules: f.schedules.checked, keepAfterDelete: f.keepAfterDelete.checked,
+          },
+        });
+        toast(st.backups.settings.enabled ? 'Backups are on for customers' : 'Backup settings saved');
+        renderSettings();
+      } catch (err) { fail(err); }
+      return;
     }
     if (ev.target.id === 'expiry-settings') {
       ev.preventDefault();
@@ -1480,6 +1618,18 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
     if (t.hasAttribute('data-save-template')) {
       saveTemplate(t.closest('tr'));
+      return;
+    }
+    if (t.hasAttribute('data-save-ct')) {
+      saveContainer(t.closest('tr'));
+      return;
+    }
+    if (t.dataset.ctWithdraw) {
+      try {
+        await api(`/api/admin/ct-templates/${t.dataset.ctWithdraw}`, { method: 'DELETE' });
+        toast('Withdrawn');
+        load();
+      } catch (err) { fail(err); }
       return;
     }
 
