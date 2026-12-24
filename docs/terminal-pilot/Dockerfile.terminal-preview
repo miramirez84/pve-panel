@@ -1,0 +1,8 @@
+ARG PANEL_IMAGE=pve-panel-egeek:1.16.0-egeek.1-a05cd00
+FROM ${PANEL_IMAGE}
+
+COPY --chmod=644 src/routes/vms.js /app/src/routes/vms.js
+COPY --chmod=644 web/customer/index.html web/customer/app.js /app/web/customer/
+COPY --chmod=644 web/shared/i18n.js /app/web/shared/i18n.js
+COPY --chmod=644 web/shared/locales/en.js web/shared/locales/es.js /app/web/shared/locales/
+ENV PANEL_VERSION=1.16.0-egeek.1-terminal-preview.1

@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { config } from './config.js';
 import { db, audit } from './db.js';
 import * as totp from './totp.js';
+import { closeLinuxTerminal } from './routes/terminal.js';
 import * as oidc from './oidc.js';
 import { checkInvitation, acceptInvitation } from './invite.js';
 import * as passkeys from './passkeys.js';
@@ -446,6 +447,7 @@ async function authPlugin(app, { scope }) {
   });
 
   app.post('/api/auth/logout', async (req, reply) => {
+    if (!adminOnly) closeLinuxTerminal(req);
     return reply.clearCookie(cookieName, { path: '/' }).clearCookie(pendingCookie, { path: '/' }).code(204).send();
   });
 

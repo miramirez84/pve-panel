@@ -1,4 +1,4 @@
-import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261219-1';
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261222-terminal-9';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
@@ -50,6 +50,15 @@ const state = {
 const consoleScaleKey = 'pve-panel-console-scale';
 let embeddedRfb;
 let embeddedResizeObserver;
+let closeLinuxSession;
+let terminalSelection;
+let terminalEligible = new Set();
+
+function closeLinuxView() {
+  terminalSelection = null;
+  closeLinuxSession?.();
+  closeLinuxSession = null;
+}
 
 function closeEmbeddedConsole() {
   embeddedResizeObserver?.disconnect();
@@ -68,6 +77,8 @@ function resetAccountState() {
   state.backups = null;
   state.browse = null;
   clearPublicationViews();
+  closeLinuxView();
+  terminalEligible = new Set();
   closeEmbeddedConsole();
   clearInterval(state.poll);
   clearTimeout(state.tsTimer);
@@ -215,7 +226,22 @@ $('#logout').addEventListener('click', async () => {
 
 // ---------- server list ----------------------------------------------------
 async function loadList() {
-  state.vms = await api('/api/vms');
+  const account = state.me;
+  const vms = await api('/api/vms');
+  if (account !== state.me) return;
+  state.vms = vms;
+  if (state.account.linuxTerminal) {
+    const result = await api('/api/terminal/eligible').catch(() => null);
+    if (account !== state.me) return;
+    if (result) terminalEligible = new Set(result.vmids);
+    if (terminalSelection && result) {
+      const selected = state.vms.find((vm) => vm.vmid === terminalSelection);
+      if (!terminalEligible.has(terminalSelection) || selected?.status !== 'running') {
+        closeLinuxView();
+        openHome();
+      }
+    }
+  }
   renderList();
 }
 
@@ -351,6 +377,7 @@ function renderHome() {
 }
 
 async function select(vmid) {
+  closeLinuxView();
   closeEmbeddedConsole();
   if (!state.vms.some((v) => v.vmid === vmid)) return openHome();
   state.view = 'server';
@@ -426,6 +453,11 @@ function renderDetail() {
     vm.memoryMb ? tr("{0} memory", {0: bytes(vm.memoryMb * 1024 * 1024)}) : null,
   ].filter(Boolean).join(', ');
   const tabs = [['overview', tr("Overview"), 'chart'], ['snapshots', tr("Snapshots"), 'camera'], ['console', tr("Console"), 'terminal']];
+  if (vm.osFamily === 'linux' && terminalEligible.has(vm.vmid)) {
+    tabs.push(['linux-terminal', tr("Linux terminal"), 'terminal']);
+  } else if (state.tab === 'linux-terminal') {
+    state.tab = 'overview';
+  }
   if (vm.osFamily === 'linux' && vm.type !== 'lxc') tabs.push(['ssh', tr("SSH access"), 'key']);
   tabs.push(['publications', tr('Domains and websites'), 'link']);
   if (state.account.tailscale && vm.type !== 'lxc') tabs.push(['remote', tr("Remote access"), 'link']);
@@ -464,10 +496,12 @@ function renderDetail() {
 function renderTab() {
   clearPublicationViews();
   closeEmbeddedConsole();
+  closeLinuxView();
   const body = $('#tab-body');
   if (state.tab === 'overview') renderOverview(body);
   if (state.tab === 'snapshots') renderSnapshots(body);
   if (state.tab === 'console') renderConsole(body);
+  if (state.tab === 'linux-terminal') renderLinuxTerminal(body, state.detail);
   if (state.tab === 'remote') renderRemote(body);
   if (state.tab === 'updates') renderUpdates(body);
   if (state.tab === 'backups') { state.browse = null; renderBackups(body); }
@@ -1909,6 +1943,97 @@ $('#rack-actions').addEventListener('click', (e) => {
   if (e.target.closest('#new-server')) openCreate();
   if (e.target.closest('#vpn-access')) openVpn();
 });
+
+function renderLinuxTerminal(body, vm) {
+  const { vmid } = vm;
+  const running = vm.status === 'running';
+  body.innerHTML = `
+      <section class="linux-terminal-card">
+        <div class="linux-terminal-bar">
+          <span class="linux-terminal-status" data-state="closed" role="status">${running ? tr('Disconnected') : tr('Start the server to open its console.')}</span>
+          <button class="btn linux-terminal-disconnect" ${running ? '' : 'disabled'}>${tr('Connect')}</button>
+        </div>
+        <div class="linux-terminal-frame" ${vm.status === 'running' ? '' : 'hidden'}>
+          <div class="linux-terminal-screen"></div>
+        </div>
+      </section>`;
+  const screen = $('.linux-terminal-screen');
+  const status = $('.linux-terminal-status');
+  const disconnect = $('.linux-terminal-disconnect');
+  const observer = new MutationObserver(() => {
+    if (!screen.isConnected) dispose();
+  });
+  observer.observe($('#detail'), { childList: true, subtree: true });
+  let close;
+  let connecting = false;
+  function dispose() {
+    observer.disconnect();
+    close?.();
+    if (closeLinuxSession === dispose) {
+      closeLinuxSession = null;
+      terminalSelection = null;
+      renderList();
+    }
+  }
+  closeLinuxSession = dispose;
+  function showStatus(next, message) {
+    status.dataset.state = next;
+    status.textContent = tr(message);
+    disconnect.textContent = tr(close ? 'Disconnect' : 'Connect');
+    disconnect.disabled = connecting || !running;
+  }
+
+  disconnect.addEventListener('click', async () => {
+    if (close) {
+      close();
+      close = null;
+      terminalSelection = null;
+      showStatus('closed', 'Disconnected');
+      return;
+    }
+    if (connecting || !running) return;
+    connecting = true;
+    terminalSelection = vmid;
+    showStatus('connecting', 'Connecting…');
+    try {
+      let stylesheet = document.getElementById('xterm-styles');
+      if (!stylesheet) {
+        stylesheet = document.createElement('link');
+        stylesheet.id = 'xterm-styles';
+        stylesheet.rel = 'stylesheet';
+        stylesheet.href = '/vendor/xterm/css/xterm.css';
+        document.head.append(stylesheet);
+      }
+      if (!stylesheet.sheet) await new Promise((resolve, reject) => {
+        stylesheet.addEventListener('load', resolve, { once: true });
+        stylesheet.addEventListener('error', () => {
+          stylesheet.remove();
+          reject(new Error('Could not load xterm stylesheet'));
+        }, { once: true });
+      });
+      const { mountTerminal } = await import('/terminal-session.js?v=20261222-terminal-5');
+      await document.fonts.load('14px "eGeek Terminal Mono"', '\uE0B0').catch(() => {});
+      if (closeLinuxSession !== dispose || !screen.isConnected) return;
+      close = mountTerminal(screen, vmid, (result) => {
+        if (result !== 'connected') {
+          close = null;
+          terminalSelection = null;
+        }
+        showStatus(result, result === 'connected' ? 'Connected'
+          : result === 'closed' ? 'Disconnected' : 'Could not open Linux terminal.');
+      });
+      connecting = false;
+      showStatus('connecting', 'Connecting…');
+    } catch {
+      connecting = false;
+      if (closeLinuxSession !== dispose) return;
+      terminalSelection = null;
+      showStatus('failed', 'Could not open Linux terminal.');
+    }
+  });
+}
+
+window.addEventListener('pagehide', closeLinuxView);
 
 // ---------- VPN access -------------------------------------------------------
 function ago(unixSeconds) {

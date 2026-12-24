@@ -18,7 +18,7 @@ export function securityHeaders(app) {
       "connect-src 'self'",
       "img-src 'self' data:",
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      'font-src https://fonts.gstatic.com',
+      "font-src 'self' https://fonts.gstatic.com",
       "frame-ancestors 'none'",
     ].join('; '));
     return payload;

@@ -1,0 +1,22 @@
+@font-face {
+  font-family: 'eGeek Terminal Mono';
+  src: url('/fonts/caskaydia-cove-nerd-mono-v3.4.0.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+.linux-terminal-card { background: #101923; color: #e2eaf4; border: 1px solid #304055; overflow: hidden; }
+.linux-terminal-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 52px; padding: 8px 16px; background: #182535; border-bottom: 1px solid #304055;
+}
+.linux-terminal-status { display: flex; align-items: center; gap: 9px; font-size: 13px; }
+.linux-terminal-status::before { content: ''; flex: 0 0 7px; height: 7px; border-radius: 50%; background: #e6b862; }
+.linux-terminal-status[data-state="connected"]::before { background: #54d6a5; }
+.linux-terminal-status[data-state="closed"]::before { background: #8fa4bb; }
+.linux-terminal-status[data-state="failed"]::before { background: #ff938b; }
+.linux-terminal-disconnect { background: #26394e; color: #edf4fc; border-color: #43576e; }
+.linux-terminal-disconnect:hover { background: #334b66; color: #fff; }
+.linux-terminal-frame { height: clamp(260px, 62dvh, 850px); padding: 12px 14px; }
+.linux-terminal-screen { height: 100%; overflow: hidden; }
+.linux-terminal-screen .xterm { height: 100%; }

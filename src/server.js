@@ -19,6 +19,7 @@ import { startBackupScheduler } from './backups.js';
 import authPlugin from './auth.js';
 import vmRoutes from './routes/vms.js';
 import consoleRoutes from './routes/console.js';
+import terminalRoutes from './routes/terminal.js';
 import vpnRoutes from './routes/vpn.js';
 import { syncOnStartup } from './vpn.js';
 import { reapplyIsolation, syncVnetAliases } from './network.js';
@@ -130,12 +131,25 @@ const customer = await buildServer('customer', async (app) => {
   await app.register(vmRoutes);
   await app.register(customerPublications);
   await app.register(consoleRoutes);
+  await app.register(terminalRoutes);
   await app.register(vpnRoutes);
 
   htmlPages(app, web('customer'));
   await app.register(fastifyStatic, { root: web('customer'), allowedPath: (p) => !p.toLowerCase().endsWith('.html') });
   await app.register(fastifyStatic, { root: web('shared'), prefix: '/shared/', decorateReply: false });
   await app.register(fastifyStatic, { root: webauthnBrowser, prefix: '/vendor/webauthn/', decorateReply: false });
+  if (process.env.TERMINAL_TARGETS) {
+    await app.register(fastifyStatic, {
+      root: path.join(root, 'node_modules', '@xterm', 'xterm'),
+      prefix: '/vendor/xterm/', decorateReply: false,
+      allowedPath: (p) => p === '/lib/xterm.mjs' || p === '/css/xterm.css',
+    });
+    await app.register(fastifyStatic, {
+      root: path.join(root, 'node_modules', '@xterm', 'addon-fit', 'lib'),
+      prefix: '/vendor/xterm-fit/', decorateReply: false,
+      allowedPath: (p) => p === '/addon-fit.mjs',
+    });
+  }
   if (fs.existsSync(brandingDir)) await brandingFiles(app);
   await app.register(fastifyStatic, {
     root: path.join(root, 'node_modules', '@novnc', 'novnc'),

@@ -19,6 +19,11 @@ ENV NODE_ENV=production \
 
 WORKDIR /app
 
+# Linux terminal uses the OpenSSH client and a Python PTY bridge.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client python3 \
+    && rm -rf /var/lib/apt/lists/*
+
 # Dependencies first (cached as long as package*.json don't change)
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force

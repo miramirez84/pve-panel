@@ -1,5 +1,5 @@
-import en from './locales/en.js?v=20261219-1';
-import es from './locales/es.js?v=20261219-1';
+import en from './locales/en.js?v=20261222-terminal-9';
+import es from './locales/es.js?v=20261222-terminal-9';
 
 const dictionaries = { en, es };
 const storageKey = 'pve-panel-language';

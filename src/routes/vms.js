@@ -151,6 +151,7 @@ export default async function vmRoutes(app) {
   // All servers of the signed-in customer
   app.get('/api/vms', async (req) => {
     const rows = listForUser.all(req.account.id);
+    if (!rows.length) return [];
     const guests = await clusterGuests();
     // First time a server shows up: read its OS type once (e.g. assigned Windows VMs).
     const unknown = rows.filter((r) => !r.ostype && r.state === 'ready' && guests.has(r.vmid));
@@ -162,6 +163,13 @@ export default async function vmRoutes(app) {
     return rows.map((row) => summarize(row, guests.get(row.vmid)));
   });
 
+  if (!process.env.TERMINAL_TARGETS) {
+    app.get('/api/terminal/eligible', async (_req, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return { vmids: [] };
+    });
+  }
+
   // ---- Self-service creation ---------------------------------------------
 
   app.get('/api/account', async (req) => {
@@ -172,7 +180,9 @@ export default async function vmRoutes(app) {
     // Version number only; commit, build date and update status stay admin-only.
     const panelVersion = config.showVersionToCustomers ? versionInfo.version : null;
     const backups = backupsAvailableFor(a.id);
-    if (!a.can_create) return { canCreate: false, network, vpn, tailscale, panelVersion, backups };
+    const terminal = process.env.TERMINAL_TARGETS || process.env.TERMINAL_PREVIEW === 'true'
+      ? { linuxTerminal: true } : {};
+    if (!a.can_create) return { canCreate: false, network, vpn, tailscale, panelVersion, backups, ...terminal };
     return {
       canCreate: true,
       limits: limitsOf(a),
@@ -183,6 +193,7 @@ export default async function vmRoutes(app) {
       tailscale,
       panelVersion,
       backups,
+      ...terminal,
     };
   });
 

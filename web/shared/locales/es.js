@@ -71,6 +71,7 @@ export default {
   "Device name": "Nombre del dispositivo",
   "Disable password": "Desactivar contraseña",
   "Disable password sign-in for this user? First confirm that you can open a separate SSH session with an installed key.": "¿Desactivar el acceso por contraseña para este usuario? Primero confirme que puede abrir otra sesión SSH con una clave instalada.",
+  "Connect": "Conectar",
   "Disconnect": "Desconectar",
   "Disconnect from Tailscale": "Desconectar de Tailscale",
   "Disconnect this server from your tailnet? Devices can then no longer reach it through Tailscale.": "¿Desconectar este servidor de su tailnet? Los dispositivos ya no podrán acceder a él mediante Tailscale.",
@@ -848,5 +849,11 @@ export default {
   "Restoring: {0}": "Restaurando: {0}",
   "The last restore failed:": "La última restauración falló:",
   "The last backup failed:": "El último respaldo falló:",
-  "verified": "verificado"
+  "verified": "verificado",
+  "Linux terminal": "Terminal Linux",
+  "Open Linux terminal": "Abrir terminal Linux",
+  "No servers have Linux terminal access yet.": "Todavía no tenés servidores habilitados para Terminal Linux.",
+  "Could not load Linux terminal access.": "No se pudo consultar el acceso a Terminal Linux.",
+  "Could not open Linux terminal.": "No se pudo abrir Terminal Linux.",
+  "Session closed": "Sesión cerrada"
 };

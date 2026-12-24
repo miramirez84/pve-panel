@@ -1,0 +1,14 @@
+ARG PANEL_IMAGE=pve-panel-egeek:1.16.0-egeek.1-terminal-preview.1
+FROM ${PANEL_IMAGE}
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-client python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=644 package.json package-lock.json /app/
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
+COPY --chmod=644 src/auth.js src/server.js src/terminal-ssh.py src/terminal-signer.py /app/src/
+COPY --chmod=644 src/routes/terminal.js /app/src/routes/terminal.js
+COPY --chmod=644 web/customer/terminal.css web/customer/terminal.html web/customer/terminal.js /app/web/customer/
+ENV PANEL_VERSION=1.16.0-egeek.1-terminal-pilot.1
+USER node
