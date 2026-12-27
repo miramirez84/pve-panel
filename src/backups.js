@@ -106,7 +106,7 @@ async function storageType(node, storage) {
 
 // ---- Listing (with the ownership filter) ------------------------------------------------
 
-const madeByPanel = db.prepare('SELECT * FROM backups WHERE vmid = ? AND user_id = ? AND storage = ?');
+const madeByPanel = db.prepare('SELECT volid, user_id, kind FROM backups WHERE vmid = ? AND storage = ?');
 const contentPath = (node, storage) => `/nodes/${encodeURIComponent(node)}/storage/${encodeURIComponent(storage)}/content`;
 
 /**
@@ -117,17 +117,24 @@ export async function visibleBackups(row, guest) {
   const s = backupSettings();
   if (!s.storage) return [];
   const items = await pve.get(contentPath(guest.node, s.storage), { content: 'backup', vmid: row.vmid });
-  const since = Math.floor(Date.parse(row.assigned_at ?? new Date().toISOString()) / 1000);
-  // only records on the storage in use: switching storages forgets nothing
-  const own = new Map(madeByPanel.all(row.vmid, row.user_id, s.storage).map((b) => [b.volid, b]));
+  const assignedSecond = Math.floor(Date.parse(row.assigned_at) / 1000);
+  // Only records on the storage in use: switching storages forgets nothing.
+  const recorded = new Map(madeByPanel.all(row.vmid, s.storage).map((b) => [b.volid, b]));
   const present = new Set(items.map((i) => i.volid));
-  for (const volid of own.keys()) {
-    if (!present.has(volid)) db.prepare('DELETE FROM backups WHERE volid = ?').run(volid);
+  for (const [volid, backup] of recorded) {
+    if (backup.user_id === row.user_id && !present.has(volid)) {
+      db.prepare('DELETE FROM backups WHERE volid = ?').run(volid);
+    }
   }
   return items
-    .filter((i) => Number(i.vmid) === row.vmid && (own.has(i.volid) || Number(i.ctime) >= since))
+    .filter((i) => {
+      if (Number(i.vmid) !== row.vmid) return false;
+      const backup = recorded.get(i.volid);
+      // A provider backup in the assignment second may predate the owner change.
+      return backup ? backup.user_id === row.user_id : Number(i.ctime) > assignedSecond;
+    })
     .map((i) => {
-      const mine = own.get(i.volid);
+      const mine = recorded.get(i.volid);
       return {
         id: i.volid,
         time: new Date(Number(i.ctime) * 1000).toISOString(),

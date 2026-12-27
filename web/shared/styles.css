@@ -609,6 +609,10 @@ img.brand-logo { width: auto; max-width: 180px; object-fit: contain; }
 .table input.narrow { min-width: 110px; width: 130px; }
 .table .actions { text-align: right; white-space: nowrap; }
 .table .actions .btn { padding: 7px 10px; font-size: 13px; }
+.terminal-enrollment-check { cursor: pointer; white-space: nowrap; }
+.terminal-enrollment-check input { width: auto; margin: 0; accent-color: var(--signal); }
+.terminal-enrollment-check:has(input:disabled) { cursor: default; opacity: .65; }
+.terminal-enrollment-status { margin-top: 4px; }
 .row-warn td { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .tag {
   display: inline-block; margin-left: 6px; padding: 1px 8px;

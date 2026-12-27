@@ -1,6 +1,6 @@
 # Automatic Linux terminal enrollment
 
-In **Administration → Servers**, enter the SSH user, select **Enable Linux terminal** and assign the VPS to the customer. The assignment and the enrollment request are saved together. Refresh the list to see the enrollment state. Retry is available if enrollment or revocation fails. The customer sees **Terminal Linux** after the SSH probe succeeds.
+In **Administration → Servers**, enter the SSH user, select the **Linux terminal** checkbox next to **Unassign** (in the actions column for an unassigned VPS) and assign the VPS to the customer. The assignment and the enrollment request are saved together. Refresh the list to see the enrollment state. Retry is available if enrollment or revocation fails. The customer sees **Terminal Linux** after the SSH probe succeeds.
 
 ## Lab setup
 

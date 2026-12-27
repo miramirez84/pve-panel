@@ -234,9 +234,18 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
     renderServerRows();
   }
 
+  function terminalToggle(v) {
+    return v.terminal?.available || v.terminal?.state ? `<label class="btn small terminal-enrollment-check">
+      <input type="checkbox" data-linux-terminal aria-label="Enable Linux terminal"
+        ${['pending', 'enabled', 'failed'].includes(v.terminal.state) ? 'checked' : ''}
+        ${!v.terminal.available || v.createdByCustomer || v.status === 'missing' || ['pending', 'revoking'].includes(v.terminal.state) ? 'disabled' : ''}>
+      <span>Linux terminal</span>
+    </label>` : '';
+  }
+
   /** Power and delete buttons, only for servers assigned to a customer. */
   function serverActions(v) {
-    if (!v.userId) return '';
+    if (!v.userId) return terminalToggle(v);
     if (v.status === 'missing') return '<button class="btn small" data-server-action="unassign">Remove from panel</button>';
     const idle = v.state === 'ready' || v.state === 'failed';
     const on = v.status === 'running';
@@ -248,6 +257,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       ${b('reboot', 'restart', 'Restart', idle && on && v.state === 'ready')}
       ${b('stop', 'stop', 'Force stop', idle && on && v.state === 'ready')}
       ${b('expiry', 'clock', 'Expiry', true)}
+      ${terminalToggle(v)}
       <button class="btn small" data-server-action="unassign" ${idle ? '' : 'disabled'}>Unassign</button>
       ${b('delete', 'trash', 'Delete server', idle, 'danger')}
     </span>`;
@@ -356,20 +366,18 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
         <td>
           <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
                  class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId || v.terminal?.available ? '' : 'disabled'}>
-          ${v.terminal?.available || v.terminal?.state ? `<label class="check">
-            <input type="checkbox" data-linux-terminal
-              ${['pending', 'enabled', 'failed'].includes(v.terminal.state) ? 'checked' : ''}
-              ${!v.terminal.available || v.createdByCustomer || v.status === 'missing' || ['pending', 'revoking'].includes(v.terminal.state) ? 'disabled' : ''}>
-            <span>Enable Linux terminal</span>
-          </label>
-          ${v.terminal.state ? `<small class="muted" data-terminal-state>${({
+        </td>
+        <td class="actions">
+          ${serverActions(v)}
+          ${v.terminal?.state ? `<div class="terminal-enrollment-status">
+            <small class="muted" data-terminal-state role="status">${({
             pending: 'Enrollment pending', enabled: 'Terminal enabled',
             failed: 'Enrollment failed', revoking: 'Revocation pending', revoke_failed: 'Revocation failed',
-          })[v.terminal.state] ?? ''}</small>` : ''}
+          })[v.terminal.state] ?? ''}</small>
           ${v.terminal.available && v.status === 'running' && ['failed', 'revoke_failed'].includes(v.terminal.state)
-            ? `<button class="btn small" data-terminal-retry="${v.terminal.state === 'failed' ? 'enable' : 'revoke'}">Retry</button>` : ''}` : ''}
+            ? `<button class="btn small" data-terminal-retry="${v.terminal.state === 'failed' ? 'enable' : 'revoke'}">Retry</button>` : ''}
+          </div>` : ''}
         </td>
-        <td class="actions">${serverActions(v)}</td>
       </tr>`).join('')
       : `<tr><td colspan="7" class="muted">No servers match “${esc(st.filter)}”.</td></tr>`;
   }

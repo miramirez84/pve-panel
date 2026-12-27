@@ -111,8 +111,17 @@ test('only own backups: other customers, older owners and provider backups', asy
   const own = i.backups.find((b) => b.kind === 'manual').id;
   await admin.put(`/api/admin/vms/${vmid}`, { userId: tom.userId });
   assert.equal((await lena.get(`/api/vms/${vmid}/backups`)).status, 404);
+  const reassignedSecond = Date.parse(dbh.prepare('SELECT assigned_at FROM vms WHERE vmid = ?').get(vmid).assigned_at) / 1000;
+  const panelBackup = stack.mock.backups.get(own);
+  const panelCtime = panelBackup.ctime;
+  const providerCtime = stack.mock.backups.get(nightly).ctime;
+  // Exercise assignment-second rounding and provider clock skew independently.
+  panelBackup.ctime = reassignedSecond + 1;
+  stack.mock.backups.get(nightly).ctime = reassignedSecond;
   const t = await info(tom);
   assert.deepEqual(t.backups, [], JSON.stringify(t.backups));
+  panelBackup.ctime = panelCtime;
+  stack.mock.backups.get(nightly).ctime = providerCtime;
   // and back: her own panel backups are hers again, the provider's older ones are not
   await admin.put(`/api/admin/vms/${vmid}`, { userId: lena.userId });
   i = await info();
