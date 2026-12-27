@@ -704,18 +704,28 @@ function chart(title, current, context, series, fixedMax, rangeStart, legend) {
     <stop offset="0" stop-color="var(--chart-a)" stop-opacity="0.24"/><stop offset="1" stop-color="var(--chart-a)" stop-opacity="0.02"/></linearGradient></defs>`;
 
   const paths = series.map((values, i) => {
-    const n = values.length;
-    if (n < 2) return '';
-    let d = '';
-    values.forEach((v, j) => {
-      if (v == null) return;
-      const x = (j / (n - 1)) * W;
-      const y = H - Math.min(1, v / max) * (H - 4) - 2;
-      d += `${d ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
+    const segments = [];
+    let segment = [];
+    values.forEach((value, index) => {
+      if (!Number.isFinite(value)) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+        return;
+      }
+      const x = index / Math.max(1, values.length - 1) * W;
+      const y = H - Math.min(1, Math.max(0, value / max)) * (H - 4) - 2;
+      segment.push([x.toFixed(1), y.toFixed(1)]);
     });
-    if (!d) return '';
-    const area = i === 0 ? `<path d="${d}L${W},${H}L0,${H}Z" fill="url(#${gid})"/>` : '';
-    return `${area}<path d="${d}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+    if (segment.length) segments.push(segment);
+
+    return segments.map((samples) => {
+      const [firstX, firstY] = samples[0];
+      if (samples.length === 1) return `<circle cx="${firstX}" cy="${firstY}" r="2" fill="${colors[i]}"/>`;
+      const line = 'M' + samples.join('L');
+      const lastX = samples.at(-1)[0];
+      const area = i === 0 ? `<path d="${line}L${lastX},${H}L${firstX},${H}Z" fill="url(#${gid})"/>` : '';
+      return `${area}<path d="${line}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+    }).join('');
   }).join('');
 
   return `
