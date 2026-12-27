@@ -1220,3 +1220,28 @@ dialog::backdrop { backdrop-filter: blur(4px); }
 .schedule-grid :is(select, input, .btn) { height: 46px; box-sizing: border-box; }
 .file-list a.btn, .backup-list a.btn { text-decoration: none; }
 .choice-tag { font-weight: 600; margin-left: 4px; vertical-align: 1px; }
+
+/* Server summary */
+.overview-facts {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 22px;
+}
+.overview-card {
+  padding: 16px 18px; background: var(--surface); border: 1px solid var(--edge);
+  border-radius: var(--r-xl); box-shadow: var(--shadow-1);
+}
+.overview-card h3 { margin: 0 0 8px; font-size: 15px; }
+.overview-card dl { margin: 0; }
+.overview-card dl > div {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: 12px; min-height: 42px; padding: 6px 0; border-top: 1px solid var(--line);
+}
+.overview-card dt { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.overview-card dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
+.overview-card dd .muted { font-weight: 400; }
+.overview-card .spec-ico { position: static; transform: none; width: 28px; height: 28px; border-radius: 8px; flex: none; }
+.chart .chart-current { margin: 4px 0 0; font-size: 25px; font-weight: 700; line-height: 1.2; }
+.chart .chart-context { min-height: 1.4em; margin: 3px 0 0; font-size: 13px; }
+.chart .chart-axis { display: flex; justify-content: space-between; margin-top: 3px; color: var(--muted); font-size: 12px; }
+@media (max-width: 900px) {
+  .overview-facts { grid-template-columns: 1fr; }
+}
