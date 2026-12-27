@@ -108,8 +108,8 @@ async function startMailCapture() {
 
 // ---- The stack ------------------------------------------------------------------
 
-export async function startStack({ env = {}, mail = false } = {}) {
-  const mock = await startMockPve();
+export async function startStack({ env = {}, mail = false, terminalAgent } = {}) {
+  const mock = await startMockPve({ terminalAgent });
   const smtp = mail ? await startMailCapture() : null;
   const [port, adminPort] = [await freePort(), await freePort()];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pve-panel-test-'));

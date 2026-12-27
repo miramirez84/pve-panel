@@ -7,6 +7,7 @@ import { pve, clusterGuests, guestPath, waitTask, invalidateGuestCache } from '.
 import { removeNetwork, guestsUsingVnet } from './network.js';
 import { syncGateway } from './vpn.js';
 import { forgetServerBackups } from './backups.js';
+import { assertTerminalRetired } from './terminal-enrollment.js';
 
 export class CleanupError extends Error {
   constructor(status, message) {
@@ -26,7 +27,9 @@ export function isProtected(vmid, guest) {
  * removes it from the panel. Resolves when Proxmox has finished.
  */
 export async function destroyServer(actor, vmid) {
+  assertTerminalRetired(vmid);
   const guest = (await clusterGuests(true)).get(vmid);
+  assertTerminalRetired(vmid);
   assertNoWebExposure(vmid);
   if (isProtected(vmid, guest)) throw new CleanupError(403, `Server ${vmid} is protected and can't be deleted here`);
 
@@ -81,6 +84,7 @@ export async function deletionPlan(userId) {
  */
 export function startCustomerDeletion(req, userId, { keepAssigned = false, keepNetwork = false } = {}) {
   assertNoCustomerWebExposure(userId);
+  for (const row of db.prepare('SELECT vmid FROM vms WHERE user_id=?').all(userId)) assertTerminalRetired(row.vmid);
   const user = db.prepare('SELECT id, email, deleting, deletion_error FROM users WHERE id = ?').get(userId);
   if (!user) throw new CleanupError(404, 'User not found');
   if (user.deleting && !user.deletion_error) throw new CleanupError(409, 'This customer is already being deleted');

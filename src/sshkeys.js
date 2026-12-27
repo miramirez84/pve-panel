@@ -273,7 +273,7 @@ export function assertSshAccessIdle(vmid) {
   if (db.prepare("SELECT 1 FROM backup_jobs WHERE vmid=? AND state IN ('queued','running')").get(vmid)) throw new SshAccessError(409, 'Wait for the backup or restore to finish');
   if (accessBusy.has(vmid)) throw new SshAccessError(409, 'SSH access is being changed; try again when it finishes');
 }
-async function withAccessLock(vmid, action) {
+export async function withAccessLock(vmid, action) {
   assertSshAccessIdle(vmid);
   accessBusy.add(vmid);
   try { return await action(); } finally { accessBusy.delete(vmid); }

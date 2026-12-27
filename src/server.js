@@ -20,6 +20,7 @@ import authPlugin from './auth.js';
 import vmRoutes from './routes/vms.js';
 import consoleRoutes from './routes/console.js';
 import terminalRoutes from './routes/terminal.js';
+import { automaticTargets, startTerminalEnrollmentWorker } from './terminal-enrollment.js';
 import vpnRoutes from './routes/vpn.js';
 import { syncOnStartup } from './vpn.js';
 import { reapplyIsolation, syncVnetAliases } from './network.js';
@@ -138,7 +139,7 @@ const customer = await buildServer('customer', async (app) => {
   await app.register(fastifyStatic, { root: web('customer'), allowedPath: (p) => !p.toLowerCase().endsWith('.html') });
   await app.register(fastifyStatic, { root: web('shared'), prefix: '/shared/', decorateReply: false });
   await app.register(fastifyStatic, { root: webauthnBrowser, prefix: '/vendor/webauthn/', decorateReply: false });
-  if (process.env.TERMINAL_TARGETS) {
+  if (process.env.TERMINAL_TARGETS || automaticTargets.size) {
     await app.register(fastifyStatic, {
       root: path.join(root, 'node_modules', '@xterm', 'xterm'),
       prefix: '/vendor/xterm/', decorateReply: false,
@@ -174,6 +175,7 @@ const admin = await buildServer('admin', async (app) => {
 
 admin.log.info(`pve-panel ${versionInfo.version}${versionInfo.commit ? ` (${versionInfo.commit.slice(0, 7)})` : ''}, Node ${process.version}`);
 bootstrapAdmin(admin.log);
+const stopTerminalEnrollmentWorker = startTerminalEnrollmentWorker(admin.log);
 startExpiryScheduler(admin.log);
 startUpdateTracker(admin.log);
 startSetupCheckScheduler(admin.log);
@@ -207,6 +209,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
   process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
+    stopTerminalEnrollmentWorker();
     admin.log.info(`${signal} received, shutting down`);
     const force = setTimeout(() => process.exit(1), 8000);
     force.unref();

@@ -1,3 +1,4 @@
+import { assertTerminalRetired } from './terminal-enrollment.js';
 import { db, audit } from './db.js';
 import { config } from './config.js';
 import { assertNoWebExposure } from './publications.js';
@@ -331,6 +332,7 @@ async function finishContainer(actor, node, vmid, createUpid, net, { done = 'ser
  * tracked through the `state` column like a creation.
  */
 export async function reinstallServer(req, row, input) {
+  assertTerminalRetired(row.vmid);
   const account = req.account;
   if (!row.created_by_customer) {
     throw new ProvisionError(403, 'Only servers you created yourself can be reinstalled');
@@ -561,6 +563,7 @@ export async function resizeServer(req, row, { cores, memoryMb, diskGb, restart 
 
 /** Destroys a customer-created server (must be stopped) and removes its record. */
 export async function deleteServer(req, row) {
+  assertTerminalRetired(row.vmid);
   const guests = await clusterGuests(true);
   assertNoWebExposure(row.vmid);
   const guest = guests.get(row.vmid);

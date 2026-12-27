@@ -1,3 +1,4 @@
+import { assertTerminalRetired } from './terminal-enrollment.js';
 import { assertNoWebExposure } from './publications.js';
 import { assertSshAccessIdle } from './sshkeys.js';
 // Backups for customers, stored on a Proxmox Backup Server (or any backup
@@ -246,6 +247,7 @@ function parseConfig(text) {
 }
 
 export async function startRestore(req, row, guest, { volid, backupFirst = true, start = null }) {
+  assertTerminalRetired(row.vmid);
   if (!backupsAvailableFor(row.user_id)) throw new BackupError(403, 'Backups are not available for your account');
   busyCheck(row.vmid);
   if (activeWindowsUpdate(row.vmid)) throw new BackupError(409, 'Windows updates are being installed. Restore after they have finished.');
@@ -283,6 +285,7 @@ export async function startRestore(req, row, guest, { volid, backupFirst = true,
     }
   }
   const wasRunning = guest.status === 'running';
+  assertTerminalRetired(row.vmid);
   audit(req, row.vmid, 'backup_restore_started', { backup: volid, backupFirst });
   return insertJob(row, 'restore', null, { volid, backupFirst: !!backupFirst, start: start ?? wasRunning });
 }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { audit, db } from '../db.js';
+import { automaticTargets, automaticTerminalTarget } from '../terminal-enrollment.js';
 
 const helper = fileURLToPath(new URL('../terminal-ssh.py', import.meta.url));
 const active = new Map();
@@ -14,14 +15,16 @@ export function closeLinuxTerminal(req) {
 }
 
 export default async function terminalRoutes(app) {
-  if (!process.env.TERMINAL_TARGETS) return;
+  if (!process.env.TERMINAL_TARGETS && !automaticTargets.size) return;
 
-  const targets = new Map(Object.entries(JSON.parse(readFileSync(process.env.TERMINAL_TARGETS, 'utf8'))));
+  const targets = new Map(Object.entries(process.env.TERMINAL_TARGETS
+    ? JSON.parse(readFileSync(process.env.TERMINAL_TARGETS, 'utf8')) : {}));
   const origin = new URL(process.env.TERMINAL_ORIGIN);
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) {
     throw new Error('The Linux terminal requires HTTPS or local test access');
   }
   for (const [vmid, target] of targets) {
+    if (automaticTargets.has(vmid)) throw new Error('Terminal enrollments may not overlap with static targets');
     if (!/^\d+$/.test(vmid) || !isIP(target.host) || !Number.isSafeInteger(target.owner)
       || !/^[a-z_][a-z0-9_-]{0,31}$/.test(target.user) || target.user === 'root'
       || !/^[a-zA-Z0-9_-]{1,80}$/.test(target.principal)
@@ -34,7 +37,7 @@ export default async function terminalRoutes(app) {
 
   const owned = db.prepare("SELECT 1 FROM vms v JOIN users u ON u.id=v.user_id WHERE v.vmid=? AND v.user_id=? AND v.ssh_user=? AND v.type='qemu' AND v.state='ready' AND u.deleting=0");
   const eligible = (vmid, owner) => {
-    const target = targets.get(vmid);
+    const target = targets.get(vmid) ?? automaticTerminalTarget(vmid, owner);
     return target?.owner === owner && owned.get(Number(vmid), owner, target.user) ? target : null;
   };
 
@@ -44,7 +47,7 @@ export default async function terminalRoutes(app) {
 
   app.get('/api/terminal/eligible', { preHandler: app.authenticate }, async (req, reply) => {
     reply.header('Cache-Control', 'no-store');
-    return { vmids: [...targets.keys()].filter((vmid) => eligible(vmid, req.account.id)).map(Number) };
+    return { vmids: [...targets.keys(), ...automaticTargets.keys()].filter((vmid) => eligible(vmid, req.account.id)).map(Number) };
   });
 
   app.get('/api/terminal/:vmid', {

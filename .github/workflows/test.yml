@@ -78,3 +78,7 @@ jobs:
           node-version: 22
       - name: Build preserved and candidate images; validate migration and isolated runtime
         run: node scripts/ci/validate-docker.mjs
+      - name: Validate automatic enrollment with real OpenSSH
+        run: |
+          docker build -f test/docker/Dockerfile.terminal-enrollment -t terminal-enrollment-test .
+          docker run --rm --network none -e EGEEK_DISPOSABLE_ENROLLMENT_TEST=1 terminal-enrollment-test node --disable-warning=ExperimentalWarning test/docker/terminal-enrollment.mjs

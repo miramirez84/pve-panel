@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { db, audit } from '../db.js';
 import { config } from '../config.js';
+import { automaticTargets, assertTerminalRetired } from '../terminal-enrollment.js';
 import {
   pve, clusterGuests, locateGuest, guestPath, invalidateGuestCache, bootDiskKey, diskSizeGb,
 } from '../pve.js';
@@ -163,7 +164,7 @@ export default async function vmRoutes(app) {
     return rows.map((row) => summarize(row, guests.get(row.vmid)));
   });
 
-  if (!process.env.TERMINAL_TARGETS) {
+  if (!process.env.TERMINAL_TARGETS && !automaticTargets.size) {
     app.get('/api/terminal/eligible', async (_req, reply) => {
       reply.header('Cache-Control', 'no-store');
       return { vmids: [] };
@@ -180,7 +181,7 @@ export default async function vmRoutes(app) {
     // Version number only; commit, build date and update status stay admin-only.
     const panelVersion = config.showVersionToCustomers ? versionInfo.version : null;
     const backups = backupsAvailableFor(a.id);
-    const terminal = process.env.TERMINAL_TARGETS || process.env.TERMINAL_PREVIEW === 'true'
+    const terminal = process.env.TERMINAL_TARGETS || automaticTargets.size || process.env.TERMINAL_PREVIEW === 'true'
       ? { linuxTerminal: true } : {};
     if (!a.can_create) return { canCreate: false, network, vpn, tailscale, panelVersion, backups, ...terminal };
     return {
@@ -636,6 +637,7 @@ export default async function vmRoutes(app) {
 
   app.post('/api/vms/:vmid/snapshots/:name/rollback', async (req, reply) => {
     const { guest, path } = await ownedGuest(req);
+    assertTerminalRetired(Number(req.params.vmid));
     if (!SNAPSHOT_NAME.test(req.params.name)) return reply.code(400).send({ error: 'Invalid snapshot name' });
     const upid = await pve.post(`${path}/snapshot/${req.params.name}/rollback`);
     return recordTask(req, guest, upid, 'snapshot_rollback');

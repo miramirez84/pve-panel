@@ -215,8 +215,12 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
     root.querySelector('#admin-body').innerHTML = `
       <div class="section-head">
         <p class="muted" style="margin:0" id="vm-summary"></p>
-        <input type="search" id="vm-filter" class="filter" placeholder="Filter by ID, name or customer"
-               value="${esc(st.filter)}" aria-label="Filter servers">
+        <div class="act-group">
+          <input type="search" id="vm-filter" class="filter" placeholder="Filter by ID, name or customer"
+                 value="${esc(st.filter)}" aria-label="Filter servers">
+          ${st.vms.some(v => v.terminal?.available || v.terminal?.state)
+            ? '<button class="btn small" data-refresh-servers>Refresh</button>' : ''}
+        </div>
       </div>
       <div class="table-wrap">
         <table class="table">
@@ -351,19 +355,32 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
         </td>
         <td>
           <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
-                 class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId ? '' : 'disabled'}>
+                 class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId || v.terminal?.available ? '' : 'disabled'}>
+          ${v.terminal?.available || v.terminal?.state ? `<label class="check">
+            <input type="checkbox" data-linux-terminal
+              ${['pending', 'enabled', 'failed'].includes(v.terminal.state) ? 'checked' : ''}
+              ${!v.terminal.available || v.createdByCustomer || v.status === 'missing' || ['pending', 'revoking'].includes(v.terminal.state) ? 'disabled' : ''}>
+            <span>Enable Linux terminal</span>
+          </label>
+          ${v.terminal.state ? `<small class="muted" data-terminal-state>${({
+            pending: 'Enrollment pending', enabled: 'Terminal enabled',
+            failed: 'Enrollment failed', revoking: 'Revocation pending', revoke_failed: 'Revocation failed',
+          })[v.terminal.state] ?? ''}</small>` : ''}
+          ${v.terminal.available && v.status === 'running' && ['failed', 'revoke_failed'].includes(v.terminal.state)
+            ? `<button class="btn small" data-terminal-retry="${v.terminal.state === 'failed' ? 'enable' : 'revoke'}">Retry</button>` : ''}` : ''}
         </td>
         <td class="actions">${serverActions(v)}</td>
       </tr>`).join('')
       : `<tr><td colspan="7" class="muted">No servers match “${esc(st.filter)}”.</td></tr>`;
   }
 
-  async function saveAssignment(row) {
+  async function saveAssignment(row, terminalOverride) {
     const vmid = Number(row.dataset.vmid);
     const vm = st.vms.find((v) => v.vmid === vmid);
     const select = row.querySelector('[data-owner]');
     const input = row.querySelector('[data-label]');
     const sshInput = row.querySelector('[data-ssh-user]');
+    const terminal = row.querySelector('[data-linux-terminal]');
     const userId = select.value ? Number(select.value) : null;
     const label = input.value.trim();
     const sshUser = sshInput.value.trim();
@@ -375,10 +392,12 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       } else {
         const res = await api(`/api/admin/vms/${vmid}`, {
           method: 'PUT',
-          body: { userId, ...(label ? { label } : {}), ...(sshUser ? { sshUser } : {}) },
+          body: { userId, ...(label ? { label } : {}), ...(sshUser ? { sshUser } : {}),
+            ...(terminalOverride !== undefined ? { linuxTerminal: terminalOverride }
+              : terminal && !terminal.disabled ? { linuxTerminal: terminal.checked } : {}) },
         });
         const ownerChanged = vm.userId !== userId;
-        Object.assign(vm, { userId, owner: res.owner, label: res.label, sshUser: res.sshUser });
+        Object.assign(vm, { userId, owner: res.owner, label: res.label, sshUser: res.sshUser, terminal: res.terminal });
         toast(ownerChanged ? `Server ${vmid} assigned to ${res.owner}` : 'Name saved');
       }
     } catch (err) {
@@ -1510,6 +1529,17 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       return;
     }
 
+    if (t.hasAttribute('data-refresh-servers')) {
+      load();
+      return;
+    }
+
+    if (t.dataset.terminalRetry) {
+      t.disabled = true;
+      await saveAssignment(t.closest('tr[data-vmid]'), t.dataset.terminalRetry === 'enable');
+      return;
+    }
+
     if (t.dataset.schemePick) {
       // live preview on this page; Save applies it for everyone
       st.schemePreview = t.dataset.schemePick;
@@ -1717,7 +1747,8 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       return;
     }
     const row = e.target.closest('tr[data-vmid]');
-    if (row && (e.target.matches('[data-owner]') || e.target.matches('[data-label]') || e.target.matches('[data-ssh-user]'))) saveAssignment(row);
+    if (row && e.target.matches('[data-owner], [data-label], [data-ssh-user], [data-linux-terminal]')
+      && (e.target.matches('[data-owner]') || row.querySelector('[data-owner]').value)) saveAssignment(row);
   });
 
   root.addEventListener('keydown', (e) => {

@@ -23,7 +23,7 @@ const oneLine = (v) => {
 };
 const log = (...a) => { if (debug) console.log('[mock-pve]', ...a.map(oneLine)); };
 
-export async function startMockPve({ port = 0 } = {}) {
+export async function startMockPve({ port = 0, terminalAgent } = {}) {
   const vms = new Map([
     [101, { vmid:101, node:'pve1', type:'qemu', name:'web01', pool:'customers', status:'stopped', maxcpu:2, maxmem:4*2**30, maxdisk:20*2**30, cfg:{cores:2,memory:4096,ostype:'l26',scsi0:'VMStorage:vm-101-disk-0,size=20G'} }],
     [102, { vmid:102, node:'pve1', type:'qemu', name:'other-customer', pool:'customers', status:'running', maxcpu:2, maxmem:2*2**30, maxdisk:10*2**30, cfg:{cores:2,memory:2048} }],
@@ -362,6 +362,11 @@ export async function startMockPve({ port = 0 } = {}) {
     if (rest === '/agent/set-user-password') { await body(req); log('AGENT set-user-password (reports OK, changes nothing)', vmid); return send(res,{}); }
     if (rest === '/agent/exec') { const b = new URLSearchParams(await new Promise(r=>{let x='';req.on('data',c=>x+=c);req.on('end',()=>r(x));})); const cmd = b.getAll('command'); const stdin = b.get('input-data');
       log('AGENT EXEC', vmid, JSON.stringify(cmd)); const pid = ++pidSeq; const script = cmd.join(' ');
+      if (terminalAgent && cmd[0] === '/usr/bin/python3' && cmd[2]?.includes("Reconcile the panel's terminal CA entry")) {
+        const result = await terminalAgent(vmid, cmd[2], stdin);
+        execs.set(String(pid), { ...result, at: Date.now() });
+        return send(res, { pid });
+      }
       const encIdx = cmd.indexOf('-EncodedCommand'); const decoded = encIdx >= 0 ? Buffer.from(cmd[encIdx+1], 'base64').toString('utf16le') : '';
       if (decoded) log('AGENT SCRIPT', vmid, decoded.includes('Set-NetIPInterface') ? '[reset network to DHCP]' : decoded.includes('Get-NetIPAddress') ? '[list IPv4]' : decoded.slice(0,60));
       if (cmd[0] === '/bin/bash' && vmid !== 150) {

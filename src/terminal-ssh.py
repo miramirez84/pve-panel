@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 
-def run_session(host, user, principal, signer, known_hosts, signer_type="key"):
+def run_session(host, user, principal, signer, known_hosts, signer_type="key", mode="session"):
     with tempfile.TemporaryDirectory(prefix="egeek-terminal-") as work:
         key = str(Path(work) / "session")
         subprocess.run(
@@ -43,7 +43,7 @@ def run_session(host, user, principal, signer, known_hosts, signer_type="key"):
                 check=True, timeout=5,
             )
         command = [
-            "ssh", "-F", "/dev/null", "-tt", "-i", key,
+            "ssh", "-F", "/dev/null", "-T" if mode == "probe" else "-tt", "-i", key,
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
             "-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null",
             "-o", f"UserKnownHostsFile={known_hosts}", "-o", "UpdateHostKeys=no",
@@ -51,6 +51,12 @@ def run_session(host, user, principal, signer, known_hosts, signer_type="key"):
             "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=2", "-l", user, "--", host,
         ]
+        if mode == "probe":
+            result = subprocess.run(command + ["id -un"], check=True, timeout=12,
+                                    capture_output=True, text=True)
+            if result.stdout.strip() != user:
+                raise RuntimeError("SSH did not authenticate the enrolled Linux user")
+            return
         pid, master = pty.fork()
         if pid == 0:
             os.execvp(command[0], command)

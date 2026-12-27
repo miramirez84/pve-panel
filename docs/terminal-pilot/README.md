@@ -11,3 +11,5 @@ docker build --build-arg APP_VERSION=1.16.0-egeek.1-terminal-pilot.8 --build-arg
 The terminal is disabled by default. For an isolated enrollment, the panel requires `TERMINAL_TARGETS` (path to a JSON map keyed by numeric VMID), `TERMINAL_ORIGIN` (exact HTTPS origin), and `TERMINAL_REQUIRE_SIGNER=true`. Each enrollment supplies `owner` (account ID), `host` (IP), `user` (non-root SSH user), `principal`, `signerSocket` and `knownHosts` (absolute paths). Configure the signer separately with `SIGNER_CA_KEY`, `SIGNER_PRINCIPAL`, `SIGNER_SOURCE` and `SIGNER_SOCKET`. The signer alone holds the CA private key. The enrolled guest must trust the relevant CA and principal, and the SSH host key must be verified independently. Enrollments, credentials, CA keys and known-hosts files are environment-specific and excluded from this repository.
 
 CI runs against disposable mock Proxmox and SQLite data and an isolated Docker runtime. No production service or VM is contacted by the tests. Live SSH enrollment and operation remain environment-specific.
+
+For assignment-time setup and validation, see [Automatic Linux terminal enrollment](automatic-enrollment.md).
