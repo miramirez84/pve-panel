@@ -70,7 +70,7 @@ test('an incomplete storage listing never forgets the recorded backup owner', as
   stack.mock.perms['/storage'] = ['Datastore.Audit'];
   const denied = await owner.post(path + '/restore', { id: volid, backupFirst: false });
   assert.equal(denied.status, 409, denied.text);
-  assert.match(denied.json.error, /Datastore.AllocateSpace on /storage/pbs/);
+  assert.ok(denied.json.error.includes('Datastore.AllocateSpace on /storage/pbs'));
   assert.equal(stack.mock.vms.get(vmid).status, 'running');
   stack.mock.perms['/storage'] = ['Datastore.Audit','Datastore.AllocateSpace'];
 });
