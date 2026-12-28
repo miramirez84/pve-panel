@@ -1,4 +1,4 @@
-import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261222-terminal-9';
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261227-ares-resumen-1';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
@@ -549,21 +549,62 @@ async function renderSshAccess(body) {
   } catch (err) { body.innerHTML = ''; fail(err); }
 }
 
+const USAGE_PERIODS = {
+  hour: ['1 hour', 'Usage in the last hour', '1 hour ago'],
+  day: ['1 day', 'Usage in the last day', '1 day ago'],
+  week: ['1 week', 'Usage in the last week', '1 week ago'],
+  month: ['1 month', 'Usage in the last month', '1 month ago'],
+};
+
+// Consider only guest interface addresses. An address used by NAT or a proxy is
+// not visible through the guest agent and must not be inferred from panel settings.
+function isPublicGuestIp(ip) {
+  if (ip.includes(':')) {
+    return /^[23][\da-f]{3}:/i.test(ip) && !/^2001:(?:0?[0-9a-f]{1,2}:|db8:)|^2002:|^3fff:/i.test(ip);
+  }
+  const octets = ip.split('.');
+  if (octets.length !== 4 || octets.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255)) return false;
+  const [a, b, c] = octets.map(Number);
+  return a > 0 && a < 224 && ![10, 127].includes(a)
+    && !(a === 100 && b >= 64 && b <= 127)
+    && !(a === 169 && b === 254)
+    && !(a === 172 && b >= 16 && b <= 31)
+    && !(a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 88 && c === 99)))
+    && !(a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100)))
+    && !(a === 203 && b === 0 && c === 113);
+}
+
 function renderOverview(body) {
   const vm = state.detail;
-  const ips = vm.ips?.length ? vm.ips.map((ip) => `<div class="mono">${esc(ip)}</div>`).join('')
-    : vm.type === 'qemu' ? `<span class="muted">${tr("Install the QEMU guest agent to show addresses")}</span>`
-    : `<span class="muted">–</span>`;
+  const ips = vm.ips ?? [];
+  const addresses = (list, fallback = '—') => list.length
+    ? list.map((ip) => `<div class="mono">${esc(ip)}</div>`).join('')
+    : `<span class="muted">${tr(fallback)}</span>`;
+  const disk = vm.maxdisk ?? (vm.diskGb ? vm.diskGb * 2 ** 30 : null);
 
   body.innerHTML = `
-    <dl class="specs">
-      <div><dt>${specIcon("hash")}${tr("Server ID")}</dt><dd class="mono">${vm.vmid}</dd></div>
-      <div><dt>${specIcon("linux")}${tr("Operating system")}</dt><dd>${esc(OS_NAMES[vm.os] ?? vm.os ?? '–')}</dd></div>
-      <div><dt>${specIcon("cpu")}${tr("CPU cores")}</dt><dd>${vm.cores ?? '–'}</dd></div>
-      <div><dt>${specIcon("memory")}${tr("Memory")}</dt><dd>${vm.memoryMb ? bytes(vm.memoryMb * 1024 * 1024) : bytes(vm.maxmem)}</dd></div>
-      <div><dt>${specIcon("disk")}${tr("Disk")}</dt><dd>${bytes(vm.maxdisk)}</dd></div>
-      <div class="wide"><dt>${specIcon("globe")}${tr("IP addresses")}</dt><dd>${ips}</dd></div>
-    </dl>
+    <div class="overview-facts">
+      <section class="overview-card">
+        <h3>${tr("Hardware configuration")}</h3>
+        <dl>
+          <div><dt>${specIcon("cpu")}${tr("Processor")}</dt><dd>${vm.cores == null ? '—' : tr(vm.cores === 1 ? "{0} core" : "{0} cores", {0: vm.cores})}</dd></div>
+          <div><dt>${specIcon("memory")}${tr("Memory")}</dt><dd>${vm.memoryMb ? bytes(vm.memoryMb * 2 ** 20) : bytes(vm.maxmem)}</dd></div>
+          <div><dt>${specIcon("disk")}${tr("Disk")}</dt><dd>${disk ? tr("{0} allocated", {0: bytes(disk)}) : '—'} · <span class="muted">${tr("Usage unavailable")}</span></dd></div>
+          <div><dt>${specIcon(vm.osFamily === 'windows' ? 'windows' : 'linux')}${tr("Operating system")}</dt><dd>${esc(OS_NAMES[vm.os] ?? vm.os ?? '—')}</dd></div>
+        </dl>
+      </section>
+      <section class="overview-card">
+        <h3>${tr("General information")}</h3>
+        <dl>
+          <div><dt>${tr("Server ID")}</dt><dd class="mono">${vm.vmid}</dd></div>
+          <div><dt>IPv4</dt><dd>${addresses(ips.filter((ip) => !ip.includes(':')))}</dd></div>
+          <div><dt>IPv6</dt><dd>${addresses(ips.filter((ip) => ip.includes(':')))}</dd></div>
+          <div><dt>${tr("Public IP")}</dt><dd>${addresses(ips.filter(isPublicGuestIp), vm.ips ? "Not detected" : "Unavailable")}</dd></div>
+        </dl>
+        ${vm.ips == null && vm.type === 'qemu' && vm.status === 'running'
+          ? `<p class="muted small">${tr("Install the QEMU guest agent to show addresses")}</p>` : ''}
+      </section>
+    </div>
     ${vm.pendingSize ? `
       <div class="notice warn size-pending">
         <p><strong>${tr("Size change waiting for a restart:")}</strong> ${tr("{0} {1}, {2} memory. It takes effect when the server is restarted from this panel; a restart inside the server isn't enough.", {0: esc(vm.pendingSize.cores), 1: vm.pendingSize.cores === 1 ? tr('core') : tr('cores'), 2: esc(bytes(vm.pendingSize.memoryMb * 1024 * 1024))})}</p>
@@ -573,10 +614,10 @@ function renderOverview(body) {
       <div class="row size-row"><button class="btn" data-resize>${icon('server')}<span>${tr("Change size…")}</span></button></div>` : ''}
 
     <div class="section-head">
-      <h2>${icon("chart",{size:18,cls:"head-icon"})}${tr("Usage")}</h2>
+      <h2>${icon("chart",{size:18,cls:"head-icon"})}${tr(USAGE_PERIODS[state.timeframe][1])}</h2>
       <div class="segmented" role="group" aria-label="${tr("Time range")}">
-        ${[['hour', tr('1 hour')], ['day', tr('1 day')], ['week', tr('1 week')], ['month', tr('1 month')]].map(([tf, label]) =>
-          `<button data-tf="${tf}" aria-pressed="${state.timeframe === tf}">${label}</button>`).join('')}
+        ${Object.entries(USAGE_PERIODS).map(([tf, [label]]) =>
+          `<button data-tf="${tf}" aria-pressed="${state.timeframe === tf}">${tr(label)}</button>`).join('')}
       </div>
     </div>
     <div class="charts" id="charts"><p class="muted">${tr("Loading graphs…")}</p></div>
@@ -603,21 +644,40 @@ function renderOverview(body) {
 
 async function loadCharts() {
   const vmid = state.selected;
+  const timeframe = state.timeframe;
+  const el = $('#charts');
+  const isCurrent = () => vmid === state.selected && state.tab === 'overview'
+    && timeframe === state.timeframe && el?.isConnected;
   try {
-    const points = await api(`/api/vms/${vmid}/rrd?timeframe=${state.timeframe}`);
-    if (vmid !== state.selected || state.tab !== 'overview') return;
-    const el = $('#charts');
-    if (!el) return;
-
-    const last = [...points].reverse().find((p) => p.cpu != null) ?? {};
-    const maxmem = last.maxmem || state.detail.maxmem || 1;
+    const points = await api(`/api/vms/${vmid}/rrd?timeframe=${timeframe}`);
+    if (!isCurrent()) return;
+    const vm = state.detail;
+    const lastSample = (key) => points.findLast((sample) => Number.isFinite(sample[key]));
+    const cpu = lastSample('cpu')?.cpu;
+    const memory = lastSample('mem');
+    const maxmem = memory?.maxmem || vm.maxmem;
+    const rate = (key) => {
+      const value = lastSample(key)?.[key];
+      return value == null ? '—' : tr("{0}/s", {0: bytes(value)});
+    };
+    const rangeStart = tr(USAGE_PERIODS[timeframe][2]);
 
     el.innerHTML = `
-      ${chart('CPU', pct(last.cpu), [points.map((p) => p.cpu)], 1)}
-      ${chart(tr("Memory"), tr("{0} of {1}", {0: bytes(last.mem), 1: bytes(maxmem)}), [points.map((p) => p.mem)], maxmem)}
-      ${chart(tr("Network"), tr("{0}/s in", {0: bytes(last.netin)}), [points.map((p) => p.netin), points.map((p) => p.netout)], null,
+      ${chart('CPU', cpu == null ? '—' : pct(cpu), vm.cores == null ? ''
+        : tr(vm.cores === 1 ? "of {0} core" : "of {0} cores", {0: vm.cores}),
+        [points.map((p) => p.cpu)], 1, rangeStart)}
+      ${chart(tr("Memory"), memory && maxmem ? pct(memory.mem / maxmem) : '—',
+        memory && maxmem ? tr("{0} of {1}", {0: bytes(memory.mem), 1: bytes(maxmem)}) : '',
+        [points.map((p) => p.mem)], maxmem || null, rangeStart)}
+      ${chart(tr("Network"), rate('netin'), tr("incoming · {0} outgoing", {0: rate('netout')}),
+        [points.map((p) => p.netin), points.map((p) => p.netout)], null, rangeStart,
         [tr("Incoming"), tr("Outgoing")])}`;
-  } catch (err) { fail(err); }
+  } catch (err) {
+    if (isCurrent()) {
+      el.innerHTML = `<p class="muted">${tr("Usage unavailable")}</p>`;
+      fail(err);
+    }
+  }
 }
 
 /** OS tile for an image choice: Windows, Linux, or a container. */
@@ -630,7 +690,7 @@ const imageIcon = (t) => {
 const specIcon = (name) => `<span class="spec-ico">${icon(name, { size: 18 })}</span>`;
 
 /** Minimal dependency-free SVG area/line chart. */
-function chart(title, current, series, fixedMax, legend) {
+function chart(title, current, context, series, fixedMax, rangeStart, legend) {
   const W = 300, H = 90;
   const all = series.flat().filter((v) => v != null);
   const max = fixedMax ?? Math.max(1, ...all) * 1.1;
@@ -640,24 +700,37 @@ function chart(title, current, series, fixedMax, legend) {
     <stop offset="0" stop-color="var(--chart-a)" stop-opacity="0.24"/><stop offset="1" stop-color="var(--chart-a)" stop-opacity="0.02"/></linearGradient></defs>`;
 
   const paths = series.map((values, i) => {
-    const n = values.length;
-    if (n < 2) return '';
-    let d = '';
-    values.forEach((v, j) => {
-      if (v == null) return;
-      const x = (j / (n - 1)) * W;
-      const y = H - Math.min(1, v / max) * (H - 4) - 2;
-      d += `${d ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`;
+    const segments = [];
+    let segment = [];
+    values.forEach((value, index) => {
+      if (!Number.isFinite(value)) {
+        if (segment.length) segments.push(segment);
+        segment = [];
+        return;
+      }
+      const x = index / Math.max(1, values.length - 1) * W;
+      const y = H - Math.min(1, Math.max(0, value / max)) * (H - 4) - 2;
+      segment.push([x.toFixed(1), y.toFixed(1)]);
     });
-    if (!d) return '';
-    const area = i === 0 ? `<path d="${d}L${W},${H}L0,${H}Z" fill="url(#${gid})"/>` : '';
-    return `${area}<path d="${d}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+    if (segment.length) segments.push(segment);
+
+    return segments.map((samples) => {
+      const [firstX, firstY] = samples[0];
+      if (samples.length === 1) return `<circle cx="${firstX}" cy="${firstY}" r="2" fill="${colors[i]}"/>`;
+      const line = 'M' + samples.join('L');
+      const lastX = samples.at(-1)[0];
+      const area = i === 0 ? `<path d="${line}L${lastX},${H}L${firstX},${H}Z" fill="url(#${gid})"/>` : '';
+      return `${area}<path d="${line}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+    }).join('');
   }).join('');
 
   return `
     <figure class="chart" style="margin:0">
-      <h3>${esc(title)} <span>${esc(current)}</span></h3>
-      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${tr("{4} over time", {4: esc(title)})}">${defs}${paths}</svg>
+      <h3>${esc(title)}</h3>
+      <p class="chart-current">${esc(current)}</p>
+      <p class="chart-context muted">${esc(context)}</p>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${tr("{4} over time", {4: esc(title)})}">${defs}<path d="M0 1H${W} M0 ${H / 2}H${W} M0 ${H - 2}H${W}" stroke="var(--line)" vector-effect="non-scaling-stroke"/>${paths}</svg>
+      <figcaption class="chart-axis"><span>${esc(rangeStart)}</span><span>${tr("Now")}</span></figcaption>
       ${legend ? `<div class="legend">${legend.map((l, i) => `<span><i style="background:${colors[i]}"></i>${esc(l)}</span>`).join('')}</div>` : ''}
     </figure>`;
 }
