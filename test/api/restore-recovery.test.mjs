@@ -50,6 +50,23 @@ test('archive network permission and exact VLAN are checked before any shutdown 
   vm.cfg.net0 = 'virtio=02:00:00:00:00:01,bridge=vmbr1,tag=42';
 });
 
+test('an incomplete storage listing never forgets the recorded backup owner', async () => {
+  const record = stack.mock.backups.get(volid);
+  stack.mock.backups.delete(volid);
+  try {
+    assert.deepEqual((await info()).backups, []);
+  } finally { stack.mock.backups.set(volid, record); }
+  const result = (await info()).backups.find(b => b.id === volid);
+  assert.equal(result.kind, 'manual');
+  assert.equal(result.deletable, true);
+  stack.mock.perms['/storage'] = ['Datastore.Audit'];
+  const denied = await owner.post(path + '/restore', { id: volid, backupFirst: false });
+  assert.equal(denied.status, 409, denied.text);
+  assert.match(denied.json.error, /Datastore.AllocateSpace on /storage/pbs/);
+  assert.equal(stack.mock.vms.get(vmid).status, 'running');
+  stack.mock.perms['/storage'] = ['Datastore.Audit','Datastore.AllocateSpace'];
+});
+
 test('restore progress remains readable only to owner and failed recovery is explicitly administrative', async () => {
   const vm = stack.mock.vms.get(vmid);
   vm.restoreFailure = true;

@@ -110,8 +110,8 @@ const madeByPanel = db.prepare('SELECT volid, user_id, kind FROM backups WHERE v
 const contentPath = (node, storage) => `/nodes/${encodeURIComponent(node)}/storage/${encodeURIComponent(storage)}/content`;
 
 /**
- * Backups of this server the customer may see, newest first. Also forgets
- * panel records of backups that were removed in Proxmox/PBS meanwhile.
+ * Backups of this server the customer may see, newest first. Keep recorded
+ * ownership even when the storage temporarily omits a backup.
  */
 export async function visibleBackups(row, guest) {
   const s = backupSettings();
@@ -120,12 +120,6 @@ export async function visibleBackups(row, guest) {
   const assignedSecond = Math.floor(Date.parse(row.assigned_at) / 1000);
   // Only records on the storage in use: switching storages forgets nothing.
   const recorded = new Map(madeByPanel.all(row.vmid, s.storage).map((b) => [b.volid, b]));
-  const present = new Set(items.map((i) => i.volid));
-  for (const [volid, backup] of recorded) {
-    if (backup.user_id === row.user_id && !present.has(volid)) {
-      db.prepare('DELETE FROM backups WHERE volid = ?').run(volid);
-    }
-  }
   return items
     .filter((i) => {
       if (Number(i.vmid) !== row.vmid) return false;
@@ -314,6 +308,14 @@ export async function restoreNetworkPaths(cfg) {
   }))];
 }
 
+async function checkRestoreStorage(storage) {
+  const path = '/storage/' + storage;
+  const permissions = await pve.get('/access/permissions', { path });
+  const have = permissions?.[path] ?? {};
+  const missing = ['Datastore.Audit', 'Datastore.AllocateSpace'].filter(priv => !Object.hasOwn(have, priv));
+  if (missing.length) throw new BackupError(409, 'Restore requires ' + missing.join(', ') + ' on ' + path + '. Ask your provider to review the backup storage permissions.');
+}
+
 async function checkRestoreNetwork(cfg) {
   for (const path of await restoreNetworkPaths(cfg)) {
     const permissions = await pve.get('/access/permissions', { path });
@@ -334,6 +336,7 @@ export async function startRestore(req, row, guest, { volid, backupFirst = true,
   if (!backupsAvailableFor(row.user_id)) throw new BackupError(403, 'Backups are not available for your account');
   busyCheck(row.vmid);
   if (activeWindowsUpdate(row.vmid)) throw new BackupError(409, 'Windows updates are being installed. Restore after they have finished.');
+  await checkRestoreStorage(backupSettings().storage);
   await requireVisible(row, guest, volid);
 
   const backupCfg = await readRestoreConfig(guest, volid);
@@ -534,12 +537,16 @@ async function runJob(id, { resume = false } = {}) {
     const path = guestPath(guest);
     if (!(resume && job.step === 'Restoring' && job.upid)) {
       // Recheck the archive immediately before the worker begins destructive work.
+      await checkRestoreStorage(opt.volid.split(':')[0]);
       await checkRestoreNetwork(await readRestoreConfig(guest, opt.volid));
       if (opt.backupFirst) {
         await backupNow(job, guest, 'before-restore');
         job = db.prepare('SELECT * FROM backup_jobs WHERE id = ?').get(id);
       }
-      await checkRestoreNetwork(await readRestoreConfig(guest, opt.volid));
+      if (opt.backupFirst) {
+        await checkRestoreStorage(opt.volid.split(':')[0]);
+        await checkRestoreNetwork(await readRestoreConfig(guest, opt.volid));
+      }
       const live = await pve.get(`${path}/status/current`);
       restoreTouched = true;
       if (live.status !== 'stopped') {

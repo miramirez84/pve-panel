@@ -799,7 +799,7 @@ pveum role add PanelBackup --privs "Datastore.AllocateSpace Datastore.Audit"
 pveum acl modify /storage/pbs --users panel@pve --roles PanelBackup
 ```
 
-Restoring a backup also requires SDN.Use on each saved bridge/VNet (and VLAN where applicable). For a local bridge, the path is /sdn/zones/localnetwork/<bridge>; for an SDN VNet, /sdn/zones/<zone>/<vnet>. Review the specific network and token privilege separation before granting access. Setup check checks current assigned networks, and restore checks the selected archive before stopping the server. A failed restore remains locked until an administrator verifies the disk, guest, network and access state and uses **Review and recover** in Administration → Servers. The failed job and audit history are retained.
+Restoring a backup also requires SDN.Use on each saved bridge/VNet (and VLAN where applicable). For a local bridge, the path is /sdn/zones/localnetwork/<bridge>; for an SDN VNet, /sdn/zones/<zone>/<vnet>. Review the specific network and token privilege separation before granting access. Setup check checks current assigned networks, and restore checks the selected archive before stopping the server. A failed restore remains locked until an administrator verifies the disk, guest, network and access state and uses **Review and recover** in Administration → Servers. The failed job and audit history are retained. Restore also checks backup storage privileges before accessing the archive. An incomplete storage listing never removes previously recorded backup ownership.
 
 Details: [Backups](https://sebastianflint.github.io/pve-panel/docs/features/backups).
 
