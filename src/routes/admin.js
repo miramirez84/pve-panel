@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import bcrypt from 'bcryptjs';
 import { adminUnassign, assertSshAccessIdle } from '../sshkeys.js';
 import {
@@ -34,6 +35,12 @@ const PASSWORD = { type: 'string', minLength: 12, maxLength: 200 };
 
 function badRequest(reply, error) {
   return reply.code(400).send({ error });
+}
+
+function isSshHost(host) {
+  if (host.includes(':')) return /^[0-9a-f:.]+$/i.test(host) && isIP(host) === 6;
+  if (/^[0-9.]+$/.test(host)) return isIP(host) === 4;
+  return host.replace(/\.$/, '').split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
 }
 
 export default async function adminRoutes(app) {
@@ -299,6 +306,7 @@ export default async function adminRoutes(app) {
           vmid: Number(g.vmid), name: g.name ?? '', node: g.node, type: g.type, status: g.status,
           userId: o?.user_id ?? null, owner: o?.email ?? null, label: o?.label ?? null,
           sshUser: o?.ssh_user ?? null,
+          sshPublicHost: o?.ssh_public_host ?? null, sshPublicPort: o?.ssh_public_port ?? null,
           terminal: terminalEnrollment(Number(g.vmid)),
           state: o?.state ?? null, createdByCustomer: !!o?.created_by_customer,
           expiry: o ? expiryInfo(o, expSettings) : null, expiryManual: !!o?.expiry_manual,
@@ -310,6 +318,7 @@ export default async function adminRoutes(app) {
         list.push({ vmid, name: '', node: null, type: null, status: 'missing',
           userId: o.user_id, owner: o.email, label: o.label,
           sshUser: o.ssh_user ?? null,
+          sshPublicHost: o.ssh_public_host ?? null, sshPublicPort: o.ssh_public_port ?? null,
           terminal: terminalEnrollment(vmid),
           state: o.state, createdByCustomer: !!o.created_by_customer,
           expiry: expiryInfo(o, expSettings), expiryManual: !!o.expiry_manual });
@@ -364,6 +373,9 @@ export default async function adminRoutes(app) {
         ON CONFLICT(vmid) DO UPDATE SET user_id = excluded.user_id, type = excluded.type,
           label = excluded.label, ssh_user = excluded.ssh_user
       `).run(vmid, user.id, guest.type, label, sshUser);
+      if (changesSshScope) {
+        db.prepare('UPDATE vms SET ssh_public_host = NULL, ssh_public_port = NULL WHERE vmid = ?').run(vmid);
+      }
       if (previous && previous.user_id !== user.id) db.prepare('UPDATE web_vm_settings SET enabled=0 WHERE vmid=?').run(vmid);
       const renamedOnly = previous?.user_id === user.id;
       if (!renamedOnly) {
@@ -380,7 +392,38 @@ export default async function adminRoutes(app) {
       throw error;
     }
     invalidateGuestCache();
-    return { vmid, userId: user.id, owner: user.email, label, sshUser, type: guest.type, terminal };
+    const endpoint = db.prepare('SELECT ssh_public_host, ssh_public_port FROM vms WHERE vmid = ?').get(vmid);
+    return { vmid, userId: user.id, owner: user.email, label, sshUser, type: guest.type, terminal,
+      sshPublicHost: endpoint.ssh_public_host, sshPublicPort: endpoint.ssh_public_port };
+  });
+
+  app.put('/api/admin/vms/:vmid/public-ssh', {
+    schema: {
+      body: {
+        type: 'object', required: ['userId', 'sshUser', 'host', 'port'], additionalProperties: false,
+        properties: {
+          userId: { type: 'integer', minimum: 1 },
+          sshUser: { type: 'string', pattern: '^[a-z_][a-z0-9_-]{0,31}$' },
+          host: { type: ['string', 'null'], maxLength: 253 },
+          port: { type: ['integer', 'null'], minimum: 1, maximum: 65535 },
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const vmid = Number(req.params.vmid);
+    const { userId, sshUser, port } = req.body;
+    const host = req.body.host?.trim() || null;
+    if ((host === null) !== (port === null)) {
+      return badRequest(reply, 'Enter both the public SSH host and port, or leave both blank');
+    }
+    if (host && !isSshHost(host)) return badRequest(reply, 'Enter an IP address or DNS name without a scheme or port');
+    const result = db.prepare(`
+      UPDATE vms SET ssh_public_host = ?, ssh_public_port = ?
+      WHERE vmid = ? AND user_id = ? AND ssh_user = ? AND state = 'ready'
+    `).run(host, port, vmid, userId, sshUser);
+    if (!result.changes) return reply.code(409).send({ error: 'The SSH assignment changed. Refresh the server list.' });
+    audit(req, vmid, 'admin_vm_public_ssh_update', { host, port });
+    return { sshPublicHost: host, sshPublicPort: port };
   });
 
   // ---- Expiry ------------------------------------------------------------------

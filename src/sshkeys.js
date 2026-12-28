@@ -220,10 +220,14 @@ export function deleteKey(req, keyId) {
 }
 
 export function accessInfo(userId, vmid) {
-  const row = db.prepare('SELECT ssh_user, ssh_password_disabled FROM vms WHERE vmid = ? AND user_id = ?').get(vmid, userId);
+  const row = db.prepare('SELECT ssh_user, ssh_password_disabled, ssh_public_host, ssh_public_port FROM vms WHERE vmid = ? AND user_id = ?').get(vmid, userId);
   if (!row) throw new SshAccessError(404, 'Server not found');
   const installed = db.prepare('SELECT key_id FROM vm_ssh_keys WHERE vmid = ? AND user_id = ?').all(vmid, userId).map((x) => x.key_id);
-  return { enabled: !!row.ssh_user, user: row.ssh_user, passwordDisabled: !!row.ssh_password_disabled, installedKeyIds: installed };
+  return {
+    enabled: !!row.ssh_user, user: row.ssh_user, passwordDisabled: !!row.ssh_password_disabled, installedKeyIds: installed,
+    publicEndpoint: row.ssh_user && row.ssh_public_host && row.ssh_public_port
+      ? { host: row.ssh_public_host, port: row.ssh_public_port } : null,
+  };
 }
 
 async function installKeyUnlocked(req, vmid, keyId) {

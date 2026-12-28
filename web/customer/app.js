@@ -1,4 +1,4 @@
-import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261227-ares-resumen-1';
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261227-ares-public-ssh-1';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
@@ -515,21 +515,28 @@ async function accountSshKeys(refresh = false) {
 }
 
 async function renderSshAccess(body) {
+  const vmid = state.selected;
   body.innerHTML = `<p class="muted">${tr("Loading SSH access…")}</p>`;
   try {
     const [access, keys] = await Promise.all([
-      api(`/api/vms/${state.selected}/ssh-access`), accountSshKeys(),
+      api(`/api/vms/${vmid}/ssh-access`), accountSshKeys(),
     ]);
-    if (state.tab !== 'ssh') return;
+    if (!body.isConnected || vmid !== state.selected || state.tab !== 'ssh') return;
     if (!access.enabled) {
       body.innerHTML = `<div class="empty"><h2>${tr("SSH key management is not enabled")}</h2>
         <p class="muted">${tr("Ask your provider to configure the Linux login user for this server.")}</p></div>`;
       return;
     }
     const installed = new Set(access.installedKeyIds);
+    const endpoint = access.publicEndpoint;
+    const command = endpoint ? `ssh -p ${endpoint.port} ${access.user}@${endpoint.host}` : null;
     body.innerHTML = `
       <div class="section-head"><div><h2 class="h2" style="margin:0">${tr("SSH access")}</h2>
         <p class="muted">${tr("Managed login user:")} <span class="mono">${esc(access.user)}</span></p></div></div>
+      ${command ? `<section class="security-card ssh-password-card public-ssh-card">
+        <div><h3>${tr("Public SSH access")}</h3><code class="mono">${esc(command)}</code></div>
+        <button class="btn" type="button" data-copy-ssh-public="${esc(command)}">${tr("Copy command")}</button>
+      </section>` : ''}
       <div class="security-card ssh-password-card">
         <div><h3>${tr("Password access")}</h3><p class="muted">${access.passwordDisabled
           ? tr("Password sign-in is disabled for this user.")
@@ -1046,6 +1053,16 @@ $('#detail').addEventListener('click', async (e) => {
   if (t.dataset.tab) {
     state.tab = t.dataset.tab;
     renderDetail();
+  }
+
+  if (t.hasAttribute('data-copy-ssh-public')) {
+    try {
+      await navigator.clipboard.writeText(t.dataset.copySshPublic);
+      toast(tr("Copied"));
+    } catch {
+      toast(tr("Copy failed. Select the command and copy it manually."), 'error');
+    }
+    return;
   }
 
   if (t.dataset.tf) {

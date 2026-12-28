@@ -197,6 +197,8 @@ addColumn('vms', 'self_extended', 'INTEGER NOT NULL DEFAULT 0');
 // Customer-managed SSH access. The operator selects the only Linux account a
 // customer may manage on each VM; public keys are reusable across their VMs.
 addColumn('vms', 'ssh_user', 'TEXT');
+addColumn('vms', 'ssh_public_host', 'TEXT');
+addColumn('vms', 'ssh_public_port', 'INTEGER');
 addColumn('vms', 'ssh_password_disabled', 'INTEGER NOT NULL DEFAULT 0');
 db.exec(`
   CREATE TABLE IF NOT EXISTS ssh_keys (

@@ -1,4 +1,7 @@
 export default {
+  "Public SSH access": "Acceso SSH público",
+  "Copy command": "Copiar comando",
+  "Copy failed. Select the command and copy it manually.": "No se pudo copiar. Selecciona el comando y cópialo manualmente.",
   "Hardware configuration": "Configuración de hardware",
   "General information": "Información general",
   "Processor": "Procesador",

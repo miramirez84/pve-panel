@@ -70,3 +70,40 @@ test('SSH management stays disabled until an admin configures a login user', asy
   assert.equal(access.status, 200);
   assert.deepEqual(access.json, { enabled: false, user: null, passwordDisabled: false, installedKeyIds: [] });
 });
+
+test('public SSH endpoint is optional, admin-managed and cleared when the SSH assignment changes', async (t) => {
+  const stack = await startStack();
+  t.after(() => stack.stop());
+  const customer = await stack.customerWith('public-ssh-owner@example.com');
+  const stranger = await stack.customerWith('public-ssh-other@example.com');
+  const admin = await stack.adminSession();
+  const assignment = { userId: customer.userId, sshUser: 'customer' };
+  const endpointPath = '/api/admin/vms/102/public-ssh';
+  const accessPath = '/api/vms/102/ssh-access';
+  const settings = { ...assignment, host: 'ssh.example.net', port: 22046 };
+  assert.equal((await admin.put('/api/admin/vms/102', assignment)).status, 200);
+  assert.equal((await customer.get(accessPath)).json.publicEndpoint, null);
+  assert.notEqual((await customer.put(endpointPath, settings)).status, 200);
+  assert.equal((await admin.put(endpointPath, { ...settings, userId: stranger.userId })).status, 409);
+  assert.equal((await admin.put(endpointPath, { ...settings, sshUser: 'stale' })).status, 409);
+  for (const invalid of [{ host: '-oProxyCommand' }, { host: 'ssh.example.net; echo test' },
+    { host: 'ssh://ssh.example.net' }, { host: 'ssh.example.net:22' }, { port: null },
+    { port: 0 }, { port: 65536 }, { port: 22.5 }]) {
+    assert.equal((await admin.put(endpointPath, { ...settings, ...invalid })).status, 400);
+  }
+  assert.equal((await admin.put(endpointPath, settings)).status, 200);
+  assert.deepEqual((await customer.get(accessPath)).json.publicEndpoint, { host: settings.host, port: settings.port });
+  assert.equal((await stranger.get(accessPath)).status, 404);
+  const listed = (await admin.get('/api/admin/vms')).json.find((vm) => vm.vmid === 102);
+  assert.equal(listed.sshPublicHost, settings.host);
+  assert.equal(listed.sshPublicPort, settings.port);
+  assert.equal((await admin.put('/api/admin/vms/102', { ...assignment, label: 'Renamed' })).json.sshPublicPort, settings.port);
+  assert.equal((await admin.put(endpointPath, { ...settings, host: '2001:db8::1' })).status, 200);
+  assert.equal((await customer.get(accessPath)).json.publicEndpoint.host, '2001:db8::1');
+  assert.equal((await admin.put(endpointPath, { ...assignment, host: null, port: null })).status, 200);
+  assert.equal((await customer.get(accessPath)).json.publicEndpoint, null);
+  assert.equal((await admin.put(endpointPath, settings)).status, 200);
+  assert.equal((await admin.put('/api/admin/vms/102', { userId: stranger.userId, sshUser: 'customer' })).status, 200);
+  assert.equal((await customer.get(accessPath)).status, 404);
+  assert.equal((await stranger.get(accessPath)).json.publicEndpoint, null);
+});
