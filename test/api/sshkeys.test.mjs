@@ -68,7 +68,7 @@ test('SSH management stays disabled until an admin configures a login user', asy
 
   const access = await customer.get('/api/vms/102/ssh-access');
   assert.equal(access.status, 200);
-  assert.deepEqual(access.json, { enabled: false, user: null, passwordDisabled: false, installedKeyIds: [] });
+  assert.deepEqual(access.json, { enabled: false, user: null, passwordDisabled: false, installedKeyIds: [], publicEndpoint: null });
 });
 
 test('public SSH endpoint is optional, admin-managed and cleared when the SSH assignment changes', async (t) => {
