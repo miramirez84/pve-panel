@@ -1,4 +1,4 @@
-import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261227-ares-resumen-1';
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261228-restore-overview-1';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
