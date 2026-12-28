@@ -20,7 +20,7 @@ test('opens the server page with specs and power actions', async ({ page }) => {
   await signIn(page);
   await page.locator('.server-row[data-vmid="101"]').click();
   await expect(page.locator('#detail h1')).toContainText('Lena web');
-  await expect(page.locator('.specs')).toContainText('Server ID');
+  await expect(page.locator('.overview-facts')).toContainText('Server ID');
   await expect(page.locator('[data-power="start"]')).toBeVisible();
 });
 

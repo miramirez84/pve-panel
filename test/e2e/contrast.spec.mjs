@@ -38,7 +38,7 @@ for (const mode of ['light', 'dark']) {
         await expect(customer.locator('.server-row').first()).toBeVisible();
         await check(customer, scheme, 'overview');
         await customer.locator('.server-row[data-vmid="101"]').click();
-        await expect(customer.locator('.specs')).toBeVisible();
+        await expect(customer.locator('.overview-facts')).toBeVisible();
         await check(customer, scheme, 'server page');
 
         await customer.locator('[data-tab=backups]').click();

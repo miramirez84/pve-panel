@@ -24,7 +24,7 @@ test('Spanish default translates login errors, preserves form fields and switche
   await expect(page.locator('html')).toHaveAttribute('lang', 'es');
   await expect(page.locator('.server-row')).toContainText('Lena web');
   await page.locator('.server-row[data-vmid="101"]').click();
-  await expect(page.locator('.specs')).toContainText('Sistema operativo');
+  await expect(page.locator('.overview-facts')).toContainText('Sistema operativo');
   await page.locator('[data-tab="snapshots"]').click();
   await expect(page.locator('#tab-body')).toContainText('Crear instantánea');
 });
