@@ -303,8 +303,16 @@ export async function restoreNetworkPaths(cfg) {
   const zones = new Map(vnets.map(vnet => [vnet.vnet, vnet.zone]));
   return [...new Set(networks.flatMap(net => {
     const path = '/sdn/zones/' + (zones.get(net.bridge) || 'localnetwork') + '/' + net.bridge;
-    const vlan = net.tag ? [path + '/' + net.tag] : [path];
-    return net.trunks ? [...vlan, ...net.trunks.split(';').map(tag => path + '/' + tag)] : vlan;
+    const tags = new Set(net.tag ? [Number(net.tag)] : []);
+    for (const trunk of net.trunks?.split(';') ?? []) {
+      const match = /^(\d+)(?:-(\d+))?$/.exec(trunk);
+      if (!match) throw new BackupError(409, 'Could not read the VLAN trunk from the backup configuration.');
+      const first = Number(match[1]);
+      const last = Math.max(first, Number(match[2] ?? first));
+      if (first < 1 || last > 4094) throw new BackupError(409, 'Invalid VLAN in the backup configuration.');
+      for (let tag = first; tag <= last; tag++) tags.add(tag);
+    }
+    return tags.size ? [...tags].map(tag => path + '/' + tag) : [path];
   }))];
 }
 

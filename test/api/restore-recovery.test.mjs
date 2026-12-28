@@ -47,6 +47,14 @@ test('archive network permission and exact VLAN are checked before any shutdown 
   assert.equal((await info()).backups.length, before);
   assert.equal((await owner.get('/api/vms')).json[0].state, 'ready');
   stack.mock.perms[vlan] = ['SDN.Use'];
+  const archive = stack.mock.backups.get(volid);
+  archive.cfg.net0 += ',trunks=43-44;47';
+  stack.mock.perms[bridge + '/43'] = ['SDN.Use'];
+  stack.mock.perms[bridge + '/44'] = ['SDN.Use'];
+  const trunk = await owner.post(path + '/restore', { id: volid, backupFirst: false });
+  assert.equal(trunk.status, 409, trunk.text);
+  assert.match(trunk.json.error, /vmbr1\/47/);
+  stack.mock.perms[bridge + '/47'] = ['SDN.Use'];
   vm.cfg.net0 = 'virtio=02:00:00:00:00:01,bridge=vmbr1,tag=42';
 });
 
