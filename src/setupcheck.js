@@ -19,7 +19,7 @@ import { adminOverview } from './vpn.js';
 import { updatesEnabled } from './winupdate.js';
 import { versionInfo, updateStatus } from './version.js';
 import { emailConfigured, sendMail, setupCheckMessage } from './mail.js';
-import { backupSettings, backupStorages } from './backups.js';
+import { backupSettings, backupStorages, restoreNetworkPaths } from './backups.js';
 import { containerImages, imageFile } from './containers.js';
 
 export const GROUPS = [
@@ -559,7 +559,7 @@ async function checkRemote(c) {
   if (!config.tailscale.enabled) c.add('remote', 'ts:off', 'info', 'Tailscale is off');
 }
 
-async function checkBackups(c) {
+async function checkBackups(c, ctx) {
   const s = backupSettings();
   if (!s.enabled) {
     c.add('backups', 'bak:off', 'info', 'Backups for customers are off', 'Switch them on under Settings, Backups (needs a backup storage, ideally a Proxmox Backup Server).');
@@ -586,6 +586,30 @@ async function checkBackups(c) {
   } else {
     c.add('backups', 'bak:storage', 'ok', `Backups go to ${s.storage}${st.type === 'pbs' ? ' (Proxmox Backup Server)' : ''}`,
       `Up to ${s.maxPerServer} backups per server${s.schedules ? ', automatic backups allowed' : ''}.`);
+  }
+  // Current assigned guest networks are a useful baseline; the actual archive
+  // configuration is checked again by the restore endpoint before any write.
+  const paths = new Set();
+  for (const row of db.prepare("SELECT vmid FROM vms WHERE state='ready'").all()) {
+    const guest = ctx.guests.get(row.vmid);
+    if (!guest) continue;
+    try {
+      const cfg = await pve.get(guestPath(guest) + '/config');
+      for (const path of await restoreNetworkPaths(cfg)) paths.add(path);
+    } catch (err) {
+      c.add('backups', 'bak:network:' + row.vmid, 'skipped', 'Could not check restore networks for VM ' + row.vmid, err.message);
+    }
+  }
+  for (const path of paths) {
+    try {
+      const have = await privilegesAt(path);
+      if ('SDN.Use' in have) c.add('backups', 'bak:network:' + path, 'ok', 'Restore network permission available', path);
+      else c.add('backups', 'bak:network:' + path, 'error', 'Restore network permission missing', 'SDN.Use on ' + path, {
+        text: 'Grant SDN.Use only on the approved network or VLAN to both the user and separated token, if applicable. Review the saved backup configuration as well.',
+        commands: ['pveum acl modify ' + path + ' --users ' + tokenUser() + ' --roles PVESDNUser',
+          'pveum acl modify ' + path + ' --tokens ' + config.pve.tokenId + ' --roles PVESDNUser'],
+      });
+    } catch (err) { c.add('backups', 'bak:network:' + path, 'skipped', 'Could not check restore network permission', err.message); }
   }
   if (st.type !== 'pbs') {
     c.add('backups', 'bak:files', 'info', 'Restoring single files needs a Proxmox Backup Server',

@@ -1,4 +1,7 @@
 export default {
+  "Contact your provider to review and recover the server.": "Contacte a su proveedor para revisar y recuperar el servidor.",
+  "Restore failed": "La restauración falló",
+  "Restoring backup…": "Restaurando copia de seguridad…",
   "About this panel": "Acerca de este panel",
   "Account": "Cuenta",
   "Account and security": "Cuenta y seguridad",

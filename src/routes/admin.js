@@ -23,7 +23,7 @@ import {
 } from '../mail.js';
 import { sendInvitation, unusablePassword, inviteState } from '../invite.js';
 import { usageOf } from '../provision.js';
-import { backupSettings, saveBackupSettings, backupStorages } from '../backups.js';
+import { backupSettings, saveBackupSettings, backupStorages, restoreStatus, recoverRestore } from '../backups.js';
 import { containerImages, containerStorages, forgetImageCache } from '../containers.js';
 import { networkOf, allNetworks } from '../network.js';
 import { adminOverview, removeDevice, syncGateway } from '../vpn.js';
@@ -300,6 +300,7 @@ export default async function adminRoutes(app) {
           userId: o?.user_id ?? null, owner: o?.email ?? null, label: o?.label ?? null,
           sshUser: o?.ssh_user ?? null,
           terminal: terminalEnrollment(Number(g.vmid)),
+          restoreJob: restoreStatus(o),
           state: o?.state ?? null, createdByCustomer: !!o?.created_by_customer,
           expiry: o ? expiryInfo(o, expSettings) : null, expiryManual: !!o?.expiry_manual,
         };
@@ -311,12 +312,18 @@ export default async function adminRoutes(app) {
           userId: o.user_id, owner: o.email, label: o.label,
           sshUser: o.ssh_user ?? null,
           terminal: terminalEnrollment(vmid),
+          restoreJob: restoreStatus(o),
           state: o.state, createdByCustomer: !!o.created_by_customer,
           expiry: expiryInfo(o, expSettings), expiryManual: !!o.expiry_manual });
       }
     }
     return list.sort((a, b) => a.vmid - b.vmid);
   });
+
+  app.post('/api/admin/vms/:vmid/restore-recovery', {
+    schema: { body: { type: 'object', required: ['jobId', 'userId', 'confirmed'], additionalProperties: false,
+      properties: { jobId: { type: 'integer', minimum: 1 }, userId: { type: 'integer', minimum: 1 }, confirmed: { const: true } } } },
+  }, async (req) => recoverRestore(req, Number(req.params.vmid), req.body));
 
   app.put('/api/admin/vms/:vmid', {
     schema: {
@@ -342,7 +349,10 @@ export default async function adminRoutes(app) {
     assertSshAccessIdle(vmid);
     const label = req.body.label?.trim() || null;
     const sshUser = req.body.sshUser?.trim() || null;
-    const previous = db.prepare('SELECT user_id, ssh_user, ssh_password_disabled FROM vms WHERE vmid = ?').get(vmid);
+    const previous = db.prepare('SELECT * FROM vms WHERE vmid = ?').get(vmid);
+    if (previous?.state === 'failed' && restoreStatus(previous) && previous.user_id !== user.id) {
+      return reply.code(409).send({ error: 'Review and recover the failed restore before changing the owner' });
+    }
     checkTerminalAssignment(vmid, guest, user.id, sshUser, req.body.linuxTerminal);
     if (previous && previous.user_id !== user.id) {
       assertNoWebExposure(vmid);

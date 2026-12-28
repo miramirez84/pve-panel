@@ -73,6 +73,7 @@ const ACTION_LABELS = {
   backup_restore_started: 'Started a restore',
   backup_restored: 'Restored a backup',
   backup_restore_failed: 'Restore failed',
+  admin_restore_recovered: 'Reviewed and recovered failed restore',
   backup_schedule: 'Changed automatic backups',
   backup_file_download: 'Downloaded a file from a backup',
   admin_setup_check: 'Ran the setup check',
@@ -246,6 +247,9 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
   /** Power and delete buttons, only for servers assigned to a customer. */
   function serverActions(v) {
     if (!v.userId) return terminalToggle(v);
+    if (v.state === 'failed' && v.restoreJob?.state === 'failed' && v.status !== 'missing') {
+      return `<div class="terminal-enrollment-status"><small class="muted">${esc(v.restoreJob.error ?? 'Restore failed')}</small><button class="btn small" data-server-action="recover-restore">Review and recover</button></div>`;
+    }
     if (v.status === 'missing') return '<button class="btn small" data-server-action="unassign">Remove from panel</button>';
     const idle = v.state === 'ready' || v.state === 'failed';
     const on = v.status === 'running';
@@ -291,6 +295,15 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
 
   async function serverAction(vm, action) {
     if (action === 'unassign') { await unassignServer(vm); return; }
+    if (action === 'recover-restore') {
+      if (!(await confirmAction('Confirm that you reviewed the failed Proxmox task, disks, guest state, network isolation and SSH access for VM ' + vm.vmid + '. This returns the assignment to ready without starting or restoring the guest. Existing job history remains.', 'Recover assignment'))) return;
+      try {
+        await api('/api/admin/vms/' + vm.vmid + '/restore-recovery', { method: 'POST', body: { jobId: vm.restoreJob.id, userId: vm.userId, confirmed: true } });
+        toast('Restore state recovered');
+        await load({ quiet: true });
+      } catch (err) { fail(err); }
+      return;
+    }
     if (action === 'expiry') { editServerExpiry(vm); return; }
     if (action === 'delete') {
       const answer = await promptText(`Type ${vm.vmid} to delete “${vm.name}” of ${vm.owner}`, {

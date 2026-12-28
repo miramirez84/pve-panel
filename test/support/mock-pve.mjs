@@ -286,6 +286,11 @@ export async function startMockPve({ port = 0, terminalAgent } = {}) {
       if (vm.status !== 'stopped') return send(res, null, 500, `unable to restore VM ${vmid} - VM is running`);
       log('RESTORE', vmid, b.archive);
       vm.lock = 'create';
+      if (vm.restoreFailure) {
+        const upid = task('qmrestore', vmid, 1500, () => { delete vm.lock; });
+        tasks.get(upid).exit = 'simulated restore failure';
+        return send(res, upid);
+      }
       return send(res, task('qmrestore', vmid, 1500, () => {
         vm.cfg = JSON.parse(JSON.stringify(bk.cfg)); vm.fwRules = JSON.parse(JSON.stringify(bk.fwRules)); vm.fwOptions = { ...bk.fwOptions };
         vm.maxcpu = Number(vm.cfg.cores) || 1; vm.maxmem = (Number(vm.cfg.memory) || 512) * 2 ** 20; vm.restoredFrom = bk.volid; delete vm.lock;
@@ -304,6 +309,9 @@ export async function startMockPve({ port = 0, terminalAgent } = {}) {
     const snd = p.match(/^\/cluster\/sdn\/vnets\/([^/]+)\/subnets\/(.+)$/);
     if (snd && req.method==='DELETE') { const id = decodeURIComponent(snd[2]); sdn.subnets.set(snd[1], (sdn.subnets.get(snd[1]) ?? []).filter(x=>x.subnet!==id)); log('SDN SUBNET DELETE', snd[1], id); sdn.pending++; return send(res,null); }
     if (p === '/cluster/sdn' && req.method==='PUT') { log('SDN APPLY pending', sdn.pending); sdn.pending=0; return send(res, task('reloadnetworkall', 0, 800)); }
+    if (/^\/nodes\/[^/]+\/tasks$/.test(p) && req.method === 'GET') {
+      return send(res, [...tasks].filter(([upid, t]) => Number(upid.split(':')[6]) === Number(u.searchParams.get('vmid')) && t.done > Date.now()).map(([upid]) => ({ upid })));
+    }
     const t = p.match(/\/tasks\/(.+)\/status$/);
     if (t) { const x = tasks.get(decodeURIComponent(t[1])); if (!x) return send(res,null,404);
       if (Date.now() > x.done) { if (!x.fired) { x.fired=true; x.then(); } return send(res,{status:'stopped',exitstatus:x.exit||'OK'}); } return send(res,{status:'running'}); }

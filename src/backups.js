@@ -177,9 +177,55 @@ function presentSchedule(s) {
   };
 }
 
+export function restoreStatus(row) {
+  if (!row || !['restoring', 'failed'].includes(row.state)) return null;
+  const job = lastJob.get(row.vmid, row.user_id);
+  return job?.action === 'restore' && (row.state === 'restoring' || job.state === 'failed') ? presentJob(job) : null;
+}
+
+export async function recoverRestore(req, vmid, { jobId, userId }) {
+  const assignment = db.prepare('SELECT * FROM vms WHERE vmid=?');
+  const row = assignment.get(vmid);
+  const job = row && lastJob.get(vmid, row.user_id);
+  if (!row || row.user_id !== userId || row.state !== 'failed' || job?.id !== jobId || job.action !== 'restore' || job.state !== 'failed') {
+    throw new BackupError(409, 'Failed restore or server assignment changed; refresh and review again.');
+  }
+  busyCheck(vmid);
+  assertSshAccessIdle(vmid);
+  assertTerminalRetired(vmid);
+  assertNoWebExposure(vmid);
+  const guest = await locate(vmid);
+  if (guest.type !== row.type || (job.node && guest.node !== job.node)) throw new BackupError(409, 'The server type or node changed; review it manually.');
+  const path = guestPath(guest);
+  const [cfg, live, tasks] = await Promise.all([
+    pve.get(path + '/config'), pve.get(path + '/status/current'),
+    pve.get('/nodes/' + encodeURIComponent(guest.node) + '/tasks', { source: 'active', vmid }),
+  ]);
+  if (cfg.lock || live.lock || !['running', 'stopped'].includes(live.status) || !Array.isArray(tasks) || tasks.length) {
+    throw new BackupError(409, 'The server is locked or has an active Proxmox task. Wait and review again.');
+  }
+  if (job.upid) {
+    const task = await pve.get('/nodes/' + encodeURIComponent(job.node) + '/tasks/' + encodeURIComponent(job.upid) + '/status');
+    if (task.status !== 'stopped') throw new BackupError(409, 'The previous Proxmox task has not finished.');
+  }
+  // Recheck state and ownership after the external calls. Retain the failed job and audit.
+  busyCheck(vmid);
+  assertSshAccessIdle(vmid);
+  assertTerminalRetired(vmid);
+  assertNoWebExposure(vmid);
+  if (lastJob.get(vmid, userId)?.id !== jobId || db.prepare("UPDATE vms SET state='ready', error=NULL WHERE vmid=? AND user_id=? AND state='failed'").run(vmid, userId).changes !== 1) {
+    throw new BackupError(409, 'Failed restore or server assignment changed; refresh and review again.');
+  }
+  audit(req, vmid, 'admin_restore_recovered', { jobId, userId });
+  invalidateGuestCache();
+  return { recovered: true, job: presentJob(job) };
+}
+
 export async function backupInfo(row, guest) {
   const s = backupSettings();
   const max = maxBackupsFor(row.user_id);
+  const restoreJob = restoreStatus(row);
+  if (restoreJob) return { available: backupsAvailableFor(row.user_id), readOnly: true, job: restoreJob, backups: [] };
   if (!backupsAvailableFor(row.user_id)) return { available: false, enabled: s.enabled };
   const type = await storageType(guest.node, s.storage);
   let backups = [];
@@ -253,6 +299,36 @@ function parseConfig(text) {
   return cfg;
 }
 
+// Proxmox checks SDN.Use on the network and VLAN saved in the archive.
+export async function restoreNetworkPaths(cfg) {
+  const networks = Object.entries(cfg).filter(([key, value]) => /^net\d+$/.test(key) && typeof value === 'string')
+    .map(([, value]) => Object.fromEntries(value.split(',').filter(part => part.includes('=')).map(part => part.split('=', 2))))
+    .filter(net => net.bridge);
+  if (!networks.length) return [];
+  const vnets = await pve.get('/cluster/sdn/vnets');
+  const zones = new Map(vnets.map(vnet => [vnet.vnet, vnet.zone]));
+  return [...new Set(networks.flatMap(net => {
+    const path = '/sdn/zones/' + (zones.get(net.bridge) || 'localnetwork') + '/' + net.bridge;
+    const vlan = net.tag ? [path + '/' + net.tag] : [path];
+    return net.trunks ? [...vlan, ...net.trunks.split(';').map(tag => path + '/' + tag)] : vlan;
+  }))];
+}
+
+async function checkRestoreNetwork(cfg) {
+  for (const path of await restoreNetworkPaths(cfg)) {
+    const permissions = await pve.get('/access/permissions', { path });
+    if (!Object.hasOwn(permissions?.[path] ?? {}, 'SDN.Use')) {
+      throw new BackupError(409, 'Restore requires SDN.Use on ' + path + '. Ask your provider to review the backup network permissions.');
+    }
+  }
+}
+
+async function readRestoreConfig(guest, volid) {
+  const text = await pve.get('/nodes/' + encodeURIComponent(guest.node) + '/vzdump/extractconfig', { volume: volid });
+  if (typeof text !== 'string' || !text.trim()) throw new BackupError(409, 'Could not read the backup configuration before restoring.');
+  return parseConfig(text);
+}
+
 export async function startRestore(req, row, guest, { volid, backupFirst = true, start = null }) {
   assertTerminalRetired(row.vmid);
   if (!backupsAvailableFor(row.user_id)) throw new BackupError(403, 'Backups are not available for your account');
@@ -260,12 +336,12 @@ export async function startRestore(req, row, guest, { volid, backupFirst = true,
   if (activeWindowsUpdate(row.vmid)) throw new BackupError(409, 'Windows updates are being installed. Restore after they have finished.');
   await requireVisible(row, guest, volid);
 
+  const backupCfg = await readRestoreConfig(guest, volid);
+  await checkRestoreNetwork(backupCfg);
+
   // Within the plan: the restored size replaces the current one
   if (row.created_by_customer) {
-    const [backupCfg, currentCfg] = await Promise.all([
-      pve.get(`/nodes/${encodeURIComponent(guest.node)}/vzdump/extractconfig`, { volume: volid }).then(parseConfig),
-      pve.get(`${guestPath(guest)}/config`),
-    ]);
+    const currentCfg = await pve.get(`${guestPath(guest)}/config`);
     const size = (c) => ({
       cores: (Number(c.cores) || 1) * (Number(c.sockets) || 1), memoryMb: Number(c.memory) || 512, diskGb: diskTotalGb(c),
     });
@@ -437,6 +513,7 @@ async function rotate(job, guest) {
 
 async function runJob(id, { resume = false } = {}) {
   let job = db.prepare('SELECT * FROM backup_jobs WHERE id = ?').get(id);
+  let restoreTouched = resume;
   if (!job || !['queued', 'running'].includes(job.state)) return;
   const actor = { account: { id: job.user_id }, ip: 'backup' };
   try {
@@ -456,16 +533,22 @@ async function runJob(id, { resume = false } = {}) {
     const opt = JSON.parse(job.options);
     const path = guestPath(guest);
     if (!(resume && job.step === 'Restoring' && job.upid)) {
+      // Recheck the archive immediately before the worker begins destructive work.
+      await checkRestoreNetwork(await readRestoreConfig(guest, opt.volid));
       if (opt.backupFirst) {
         await backupNow(job, guest, 'before-restore');
         job = db.prepare('SELECT * FROM backup_jobs WHERE id = ?').get(id);
       }
+      await checkRestoreNetwork(await readRestoreConfig(guest, opt.volid));
       const live = await pve.get(`${path}/status/current`);
+      restoreTouched = true;
       if (live.status !== 'stopped') {
-        setJob(id, { state: 'running', step: 'Stopping the server' });
-        await waitTask(guest.node, await pve.post(`${path}/status/stop`), 600_000);
+        setJob(id, { state: 'running', step: 'Stopping the server', upid: null, node: guest.node });
+        const stopUpid = await pve.post(`${path}/status/stop`);
+        setJob(id, { upid: stopUpid });
+        await waitTask(guest.node, stopUpid, 600_000);
       }
-      setJob(id, { state: 'running', step: 'Restoring', node: guest.node });
+      setJob(id, { state: 'running', step: 'Restoring', node: guest.node, upid: null });
       // force=1 replaces the existing server (disks included); its pool membership,
       // permissions and VM ID stay. unique is off, so the MAC address stays too.
       let upid;
@@ -502,7 +585,7 @@ async function runJob(id, { resume = false } = {}) {
     db.prepare("UPDATE vms SET state='ready' WHERE vmid=? AND user_id=? AND state='restoring'").run(job.vmid,job.user_id);
     audit(actor, job.vmid, 'backup_restored', { backup: opt.volid });
   } catch (err) {
-    if (job.action === 'restore') db.prepare("UPDATE vms SET state='failed' WHERE vmid=? AND user_id=? AND state='restoring'").run(job.vmid,job.user_id);
+    if (job.action === 'restore') db.prepare("UPDATE vms SET state=? WHERE vmid=? AND user_id=? AND state='restoring'").run(restoreTouched ? 'failed' : 'ready', job.vmid, job.user_id);
     const message = String(err.message || err).slice(0, 500);
     setJob(id, { state: 'failed', step: null, error: message, finished_at: new Date().toISOString() });
     if (job.kind === 'scheduled') db.prepare('UPDATE backup_schedules SET last_error = ? WHERE vmid = ?').run(message, job.vmid);
@@ -520,6 +603,7 @@ function resumeJobs(log) {
       runJob(j.id, { resume: true }).finally(() => { active -= 1; pump(); });
     } else {
       setJob(j.id, { state: 'failed', step: null, error: 'Interrupted because the panel restarted. Check the server and try again.', finished_at: new Date().toISOString() });
+      if (j.action === 'restore') db.prepare("UPDATE vms SET state='failed' WHERE vmid=? AND user_id=? AND state='restoring'").run(j.vmid, j.user_id);
     }
   }
   if (open.length) log.info(`Backups: ${open.length} job(s) resumed after the restart`);

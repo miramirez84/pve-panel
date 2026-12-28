@@ -1,4 +1,4 @@
-import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261222-terminal-9';
+import { t as tr, translateError, getLocale, initLanguageControls } from '/shared/i18n.js?v=20261227-restore-1';
 import {
   $, esc, api, toast, fail, confirmAction, promptText, generatePassword,
   bytes, pct, duration, SignedOut, setUnauthorizedHandler,
@@ -245,7 +245,7 @@ async function loadList() {
   renderList();
 }
 
-const STATE_TEXT = { creating: tr("Setting up…"), deleting: tr("Deleting…"), failed: tr("Setup failed") };
+const STATE_TEXT = { creating: tr("Setting up…"), deleting: tr("Deleting…"), restoring: tr("Restoring backup…"), failed: tr("Setup failed") };
 
 /** 'running' | 'stopped' | 'busy' | 'failed' — drives colours everywhere. */
 function statusOf(vm) {
@@ -253,7 +253,7 @@ function statusOf(vm) {
   if (vm.state !== 'ready' || state.busy.has(vm.vmid)) return 'busy';
   return vm.status === 'running' ? 'running' : 'stopped';
 }
-const statusWord = (vm) => STATE_TEXT[vm.state]
+const statusWord = (vm) => (vm.restoreJob && vm.state === 'failed' ? tr("Restore failed") : STATE_TEXT[vm.state])
   ?? (state.busy.has(vm.vmid) ? tr("Working…") : vm.status === 'running' ? tr("Running") : tr("Stopped"));
 
 function renderList() {
@@ -393,6 +393,7 @@ async function loadDetail() {
   if (!state.selected || state.view !== 'server') return;
   const listed = state.vms.find((v) => v.vmid === state.selected);
   if (listed && listed.state !== 'ready') {
+    state.detail = null;
     renderPending(listed);
     return;
   }
@@ -409,7 +410,10 @@ const crumbs = () => `
 
 function renderPending(vm) {
   const st = statusOf(vm);
-  const body = {
+  const restore = vm.restoreJob;
+  const body = restore ? (restore.state === 'failed'
+    ? `<div class="notice warn"><p><strong>${tr("The last restore failed:")}</strong> ${esc(restore.error ?? '')}</p><p>${tr("Contact your provider to review and recover the server.")}</p></div>`
+    : `<div class="notice backup-progress"><p class="progress-step"><span class="spinner" aria-hidden="true"></span>${esc(tr("Restoring: {0}", {0: translateError(restore.step ?? 'starting')}))}…</p></div>`) : {
     creating: `
       ${vm.progress ? `<p class="progress-step"><span class="spinner" aria-hidden="true"></span>${esc(vm.progress)}…</p>` : ''}
       <p>${tr("Your server is being set up. Linux servers are usually ready in a few minutes; Windows servers take 10 to 20 minutes because Windows finishes its own setup first. This page updates by itself.")}</p>
@@ -433,7 +437,7 @@ function renderPending(vm) {
         <span class="os-tile os-${vm.os ?? 'other'} big">${osIcon(vm.os, 28)}</span>
         <div class="server-title">
           <h1>${esc(vm.name)}</h1>
-          <p class="state-line"><span class="pill pill-${st}">${esc(STATE_TEXT[vm.state])}</span></p>
+          <p class="state-line"><span class="pill pill-${st}">${esc(statusWord(vm))}</span></p>
         </div>
       </header>
       <div class="pending">${body}</div>
@@ -1349,6 +1353,11 @@ async function renderBackups(body) {
   if (vmid !== state.selected || state.tab !== 'backups' || state.view !== 'server' || state.browse) return;
   clearTimeout(state.bkTimer);
   state.backups = b;
+  if (b.readOnly) {
+    await loadList();
+    await loadDetail();
+    return;
+  }
   if (!b.available) {
     body.innerHTML = `<div class="backups"><p class="muted">${tr("Backups are not available for your account. Ask your provider.")}</p></div>`;
     return;
@@ -1514,7 +1523,9 @@ $('#detail').addEventListener('click', async (e) => {
     try {
       await api(`/api/vms/${vmid}/backups/restore`, { method: 'POST', body: { id, ...choice } });
       toast(tr("Restore started"));
-      loadDetail();
+      await loadList();
+      await loadDetail();
+      return;
     } catch (err) { fail(err); }
     renderBackups(body);
   }
@@ -2346,16 +2357,16 @@ async function startApp(me) {
   state.poll = setInterval(async () => {
     if (document.hidden) return;
     tick += 1;
-    const pending = state.vms.some((v) => v.state === 'creating' || v.state === 'deleting');
+    const pending = state.vms.some((v) => v.state === 'creating' || v.state === 'deleting' || v.state === 'restoring');
     if (!pending && tick % 2) return;
 
-    const before = new Map(state.vms.map((v) => [v.vmid, `${v.state}/${v.status}/${v.progress}`]));
+    const before = new Map(state.vms.map((v) => [v.vmid, `${v.state}/${v.status}/${v.progress}/${v.restoreJob?.step}/${v.restoreJob?.state}`]));
     await loadList().catch(() => {});
     if (pending) state.account = await api('/api/account').catch(() => state.account);
 
     if (state.view === 'overview') {
       // Redraw only when something visible changed (keeps keyboard focus otherwise).
-      const after = state.vms.map((v) => `${v.vmid}/${v.state}/${v.status}/${v.progress}`).join();
+      const after = state.vms.map((v) => `${v.vmid}/${v.state}/${v.status}/${v.progress}/${v.restoreJob?.step}/${v.restoreJob?.state}`).join();
       if (after !== [...before].map(([id, v]) => `${id}/${v}`).join()) renderHome();
       return;
     }
@@ -2367,8 +2378,8 @@ async function startApp(me) {
       openHome();
       return;
     }
-    const changed = before.get(now.vmid) !== `${now.state}/${now.status}/${now.progress}`;
-    if (changed && !state.busy.has(now.vmid) && (now.state !== 'ready' || state.tab === 'overview')) loadDetail();
+    const changed = before.get(now.vmid) !== `${now.state}/${now.status}/${now.progress}/${now.restoreJob?.step}/${now.restoreJob?.state}`;
+    if (changed && !state.busy.has(now.vmid) && (now.state !== 'ready' || !state.detail || state.tab === 'overview')) loadDetail();
   }, 5_000);
 }
 

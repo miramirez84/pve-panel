@@ -1,7 +1,7 @@
 import {
   $, esc, api, toast, fail, confirmAction, promptText, SignedOut, setUnauthorizedHandler,
 } from '/shared/ui.js?v=20261219-1';
-import { createAdmin } from '/admin.js?v=20261227-terminal-enrollment-2';
+import { createAdmin } from '/admin.js?v=20261227-restore-1';
 import { clearPublicationViews } from '/shared/publications.js?v=20261219-1';
 import { brandMark, applyBrand } from '/shared/icons.js?v=20261219-1';
 import { signInSecondStep } from '/shared/twofa.js?v=20261219-1';

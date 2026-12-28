@@ -19,7 +19,7 @@ import {
   listKeys, addKey, deleteKey, accessInfo, installKey, removeKey, setPasswordAccess,
 } from '../sshkeys.js';
 import {
-  backupInfo, backupsAvailableFor, startBackup, startRestore, deleteBackup, setSchedule, listFiles, downloadFile,
+  backupInfo, backupsAvailableFor, restoreStatus, startBackup, startRestore, deleteBackup, setSchedule, listFiles, downloadFile,
 } from '../backups.js';
 
 const ownedByUser = db.prepare('SELECT * FROM vms WHERE vmid = ? AND user_id = ?');
@@ -112,6 +112,7 @@ function summarize(row, guest) {
     state: row.state,
     error: row.state === 'failed' ? row.error : null,
     progress: row.state === 'creating' ? row.progress : null,
+    restoreJob: restoreStatus(row),
     deletable: !!row.created_by_customer,
     reinstallable: !!row.created_by_customer,
     expiry: expiryInfo(row, expirySettings()),
@@ -358,7 +359,11 @@ export default async function vmRoutes(app) {
   const FILEPATH = { type: 'string', maxLength: 8192, pattern: '^[A-Za-z0-9+/=]*$' };
 
   app.get('/api/vms/:vmid/backups', async (req) => {
-    const { row, guest } = await ownedGuest(req);
+    const vmid = Number(req.params.vmid);
+    const row = Number.isInteger(vmid) && vmid >= 100 ? ownedByUser.get(vmid, req.account.id) : null;
+    if (!row) throw notFound();
+    if (restoreStatus(row)) return backupInfo(row, null);
+    const { guest } = await ownedGuest(req);
     return backupInfo(row, guest);
   });
 
