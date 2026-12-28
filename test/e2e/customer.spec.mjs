@@ -20,8 +20,22 @@ test('opens the server page with specs and power actions', async ({ page }) => {
   await signIn(page);
   await page.locator('.server-row[data-vmid="101"]').click();
   await expect(page.locator('#detail h1')).toContainText('Lena web');
-  await expect(page.locator('.specs')).toContainText('Server ID');
+  await expect(page.locator('.overview-card').filter({ hasText: 'General information' })).toContainText('Server ID');
   await expect(page.locator('[data-power="start"]')).toBeVisible();
+});
+
+test('keeps missing CPU samples as gaps on the server overview', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/vms/101/rrd?*', route => route.fulfill({
+    json: [0.2, 0.3, null, 0.4, 0.5, null].map((cpu, time) => ({ time, cpu })),
+  }));
+  await page.locator('.server-row[data-vmid="101"]').click();
+  const chart = page.locator('figure.chart').filter({ has: page.getByRole('heading', { name: 'CPU', exact: true }) });
+  await expect(chart.locator('.chart-current')).toHaveText('50%');
+  const segments = chart.locator('svg path[fill="none"]');
+  await expect(segments).toHaveCount(2);
+  await expect(segments.nth(0)).toHaveAttribute('d', /^M0\.0,[\d.]+L60\.0,/);
+  await expect(segments.nth(1)).toHaveAttribute('d', /^M180\.0,[\d.]+L240\.0,/);
 });
 
 test('creates a Linux server through the form', async ({ page }) => {
