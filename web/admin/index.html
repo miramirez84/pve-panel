@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="apple-touch-icon" href="/shared/apple-touch-icon.png?v=20261219-1">
-  <link rel="stylesheet" href="/shared/styles.css?v=20261227-ares-public-ssh-1-enrollment-2">
-  <script type="module" src="/main.js?v=20261227-ares-public-ssh-1"></script>
+  <link rel="stylesheet" href="/shared/styles.css?v=20261228-ares-public-ssh-2">
+  <script type="module" src="/main.js?v=20261228-ares-public-ssh-2"></script>
 </head>
 <body class="admin-page">
   <main id="login-view" class="login admin-login" hidden>
@@ -108,6 +108,23 @@
       <div class="row end">
         <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
         <button value="ok" class="btn primary">Save</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="public-ssh-dialog" aria-labelledby="public-ssh-title" aria-describedby="public-ssh-server">
+    <form method="dialog" class="limits-form public-ssh-form">
+      <h2 id="public-ssh-title" class="h2">Public SSH access</h2>
+      <p id="public-ssh-server" class="muted"></p>
+      <label>Public host <input name="host" class="mono" maxlength="253" spellcheck="false" autocomplete="off"></label>
+      <label>External SSH port <input name="port" class="mono" type="number" min="1" max="65535" step="1"></label>
+      <p class="muted small">Use the address and external port configured in pfSense. The customer sees a command to copy in SSH access.</p>
+      <p class="form-error" role="alert"></p>
+      <div class="public-ssh-dialog-actions">
+        <button value="remove" class="btn danger" formnovalidate>Remove access details</button>
+        <div class="row end">
+          <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+          <button value="save" class="btn primary">Save</button>
+        </div>
       </div>
     </form>
   </dialog>

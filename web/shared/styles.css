@@ -1221,10 +1221,15 @@ dialog::backdrop { backdrop-filter: blur(4px); }
 .file-list a.btn, .backup-list a.btn { text-decoration: none; }
 .choice-tag { font-weight: 600; margin-left: 4px; vertical-align: 1px; }
 
-.public-ssh-fields { margin-top: 6px; }
-.public-ssh-fields summary { cursor: pointer; }
-.public-ssh-fields label { display: grid; gap: 4px; margin: 8px 0; }
-.public-ssh-fields input { width: 100%; min-width: 132px; }
+.public-ssh-trigger { margin-top: 6px; white-space: nowrap; }
+.public-ssh-trigger .icon { color: var(--tint-ink); }
+dialog#public-ssh-dialog { width: min(540px, calc(100vw - 32px)); }
+.public-ssh-form input { width: 100%; }
+.public-ssh-form input[name="port"] { max-width: 12ch; }
+.public-ssh-form p { margin: 0; }
+.public-ssh-form .form-error:empty { display: none; }
+.public-ssh-dialog-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.public-ssh-dialog-actions .row { margin-inline-start: auto; }
 .public-ssh-card code { overflow-wrap: anywhere; }
 
 /* Server summary */

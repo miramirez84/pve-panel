@@ -367,12 +367,11 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
           <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
                  class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId || v.terminal?.available ? '' : 'disabled'}>
           ${v.sshUser && v.state === 'ready' && v.status !== 'missing' ? `
-            <details class="public-ssh-fields">
-              <summary>Public SSH access</summary>
-              <label>Public SSH host<input data-public-ssh-host value="${esc(v.sshPublicHost ?? '')}" maxlength="253" class="mono"></label>
-              <label>Public SSH port<input data-public-ssh-port value="${v.sshPublicPort ?? ''}" type="number" min="1" max="65535" step="1"></label>
-              <button class="btn small" type="button" data-save-public-ssh>Save public SSH</button>
-            </details>` : ''}
+            <button class="btn small public-ssh-trigger" type="button" data-edit-public-ssh
+                    aria-haspopup="dialog" aria-label="Public SSH for server ${v.vmid}">
+              ${icon('terminal', { size: 16 })}<span>Public SSH</span>
+              <span class="muted">· ${v.sshPublicHost ? 'Configured' : 'Not configured'}</span>
+            </button>` : ''}
         </td>
         <td class="actions">
           ${serverActions(v)}
@@ -420,6 +419,59 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       fail(err);
     }
     renderServerRows();
+  }
+
+  function editPublicSsh(vm) {
+    const dialog = document.getElementById('public-ssh-dialog');
+    const form = dialog.querySelector('form');
+    const { host, port } = form.elements;
+    const error = dialog.querySelector('[role=alert]');
+    const remove = dialog.querySelector('[value=remove]');
+    const controls = [...form.querySelectorAll('input, button')];
+    const { vmid, userId, sshUser } = vm;
+    dialog.querySelector('#public-ssh-server').textContent = `${vm.label || vm.name || 'Server'} · VM ${vmid} · ${sshUser}`;
+    host.value = vm.sshPublicHost ?? '';
+    port.value = vm.sshPublicPort ?? '';
+    remove.hidden = !vm.sshPublicHost;
+    error.textContent = '';
+    let saving = false;
+    dialog.oncancel = (event) => { if (saving) event.preventDefault(); };
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (event.submitter?.value === 'cancel') { dialog.close(); return; }
+      if (saving) return;
+      const clearing = event.submitter?.value === 'remove';
+      const nextHost = clearing ? null : host.value.trim() || null;
+      const nextPort = clearing || !port.value ? null : port.valueAsNumber;
+      if (!clearing && (!nextHost || nextPort == null)) {
+        error.textContent = 'Enter both the SSH host and external port.';
+        (nextHost ? port : host).focus();
+        return;
+      }
+      error.textContent = '';
+      saving = true;
+      controls.forEach((control) => { control.disabled = true; });
+      try {
+        const result = await api(`/api/admin/vms/${vmid}/public-ssh`, {
+          method: 'PUT', body: { userId, sshUser, host: nextHost, port: nextPort },
+        });
+        const current = st.vms.find((entry) => entry.vmid === vmid);
+        if (current?.userId === userId && current.sshUser === sshUser) Object.assign(current, result);
+        dialog.close();
+        if (st.tab === 'servers') {
+          renderServerRows();
+          root.querySelector(`tr[data-vmid="${vmid}"] [data-edit-public-ssh]`)?.focus();
+        }
+        toast(clearing ? 'Public SSH access removed' : 'Public SSH access saved');
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        saving = false;
+        controls.forEach((control) => { control.disabled = false; });
+      }
+    };
+    dialog.showModal();
+    host.focus();
   }
 
   const unassigning = new Set();
@@ -1550,25 +1602,10 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       return;
     }
 
-    if (t.hasAttribute('data-save-public-ssh')) {
-      const row = t.closest('tr[data-vmid]');
-      const vm = st.vms.find((v) => v.vmid === Number(row.dataset.vmid));
-      const host = row.querySelector('[data-public-ssh-host]');
-      const port = row.querySelector('[data-public-ssh-port]');
-      if (!port.reportValidity()) return;
-      t.disabled = host.disabled = port.disabled = true;
-      try {
-        const result = await api(`/api/admin/vms/${vm.vmid}/public-ssh`, {
-          method: 'PUT',
-          body: { userId: vm.userId, sshUser: vm.sshUser, host: host.value.trim() || null,
-            port: port.value ? port.valueAsNumber : null },
-        });
-        Object.assign(vm, result);
-        host.value = result.sshPublicHost ?? '';
-        port.value = result.sshPublicPort ?? '';
-        toast(result.sshPublicHost ? 'Public SSH access saved' : 'Public SSH access cleared');
-      } catch (err) { fail(err); }
-      finally { t.disabled = host.disabled = port.disabled = false; }
+    if (t.hasAttribute('data-edit-public-ssh')) {
+      const vmid = Number(t.closest('tr[data-vmid]').dataset.vmid);
+      const vm = st.vms.find((entry) => entry.vmid === vmid);
+      if (vm) editPublicSsh(vm);
       return;
     }
 
