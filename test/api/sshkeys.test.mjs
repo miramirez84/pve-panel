@@ -107,3 +107,37 @@ test('public SSH endpoint is optional, admin-managed and cleared when the SSH as
   assert.equal((await customer.get(accessPath)).status, 404);
   assert.equal((await stranger.get(accessPath)).json.publicEndpoint, null);
 });
+
+test('unified server editor saves assignment, public SSH and expiry together and rejects stale edits', async (t) => {
+  const stack = await startStack();
+  t.after(() => stack.stop());
+  const customer = await stack.customerWith('editor-owner@example.com');
+  const other = await stack.customerWith('editor-other@example.com');
+  const admin = await stack.adminSession();
+  const url = '/api/admin/vms/102';
+  const snapshot = async () => (await admin.get('/api/admin/vms')).json.find(vm => vm.vmid === 102);
+  assert.equal((await admin.put(url, { userId: customer.userId, sshUser: 'customer' })).status, 200);
+  const initial = await snapshot();
+  const next = {
+    userId: other.userId,
+    label: 'Edited server',
+    sshUser: 'nextuser',
+    expectedVersion: initial.editVersion,
+    publicSsh: { host: 'new.example.net', port: 22022 },
+    expiryChange: { extendDays: 7 },
+  };
+  assert.equal((await admin.put(url, { ...next, publicSsh: { ...next.publicSsh, port: null } })).status, 400);
+  assert.equal((await admin.put(url, { ...next, expiryChange: { expiresAt: 'not a date' } })).status, 400);
+  assert.equal((await snapshot()).editVersion, initial.editVersion);
+  assert.equal((await admin.put(url, next)).status, 200);
+  const changed = await snapshot();
+  assert.equal(changed.userId, other.userId);
+  assert.equal(changed.label, next.label);
+  assert.equal(changed.sshUser, next.sshUser);
+  assert.equal(changed.sshPublicHost, next.publicSsh.host);
+  assert.equal(changed.sshPublicPort, next.publicSsh.port);
+  assert.match(changed.expiry.expiresAt, /T/);
+  assert.equal((await customer.get('/api/vms/102/ssh-access')).status, 404);
+  assert.equal((await admin.put(url, { ...next, label: 'Stale edit' })).status, 409);
+  assert.equal((await snapshot()).editVersion, changed.editVersion);
+});

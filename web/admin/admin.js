@@ -230,23 +230,20 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
           <tbody id="vm-rows"></tbody>
         </table>
       </div>
-      <p class="muted small">Changes save immediately. Customers see a server as soon as it's assigned to them.</p>`;
+`;
     renderServerRows();
   }
 
-  function terminalToggle(v) {
-    return v.terminal?.available || v.terminal?.state ? `<label class="btn small terminal-enrollment-check">
-      <input type="checkbox" data-linux-terminal aria-label="Enable Linux terminal"
-        ${['pending', 'enabled', 'failed'].includes(v.terminal.state) ? 'checked' : ''}
-        ${!v.terminal.available || v.createdByCustomer || v.status === 'missing' || ['pending', 'revoking'].includes(v.terminal.state) ? 'disabled' : ''}>
-      <span>Linux terminal</span>
-    </label>` : '';
-  }
+  const terminalStatus = (v) => ({
+    pending: 'Enrollment pending', enabled: 'Terminal enabled', failed: 'Enrollment failed',
+    revoking: 'Revocation pending', revoke_failed: 'Revocation failed',
+  })[v.terminal?.state] ?? 'Terminal disabled';
 
   /** Power and delete buttons, only for servers assigned to a customer. */
   function serverActions(v) {
-    if (!v.userId) return terminalToggle(v);
-    if (v.status === 'missing') return '<button class="btn small" data-server-action="unassign">Remove from panel</button>';
+    const edit = `<button class="btn small" type="button" data-edit-server aria-haspopup="dialog"
+      aria-label="Edit server ${v.vmid}">Edit</button>`;
+    if (!v.userId || v.status === 'missing') return edit;
     const idle = v.state === 'ready' || v.state === 'failed';
     const on = v.status === 'running';
     const b = (action, ic, label, enabled, cls = '') =>
@@ -256,9 +253,7 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       ${b('shutdown', 'power', 'Shut down', idle && on && v.state === 'ready')}
       ${b('reboot', 'restart', 'Restart', idle && on && v.state === 'ready')}
       ${b('stop', 'stop', 'Force stop', idle && on && v.state === 'ready')}
-      ${b('expiry', 'clock', 'Expiry', true)}
-      ${terminalToggle(v)}
-      <button class="btn small" data-server-action="unassign" ${idle ? '' : 'disabled'}>Unassign</button>
+      ${edit}
       ${b('delete', 'trash', 'Delete server', idle, 'danger')}
     </span>`;
   }
@@ -290,8 +285,6 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
   };
 
   async function serverAction(vm, action) {
-    if (action === 'unassign') { await unassignServer(vm); return; }
-    if (action === 'expiry') { editServerExpiry(vm); return; }
     if (action === 'delete') {
       const answer = await promptText(`Type ${vm.vmid} to delete “${vm.name}” of ${vm.owner}`, {
         hint: 'The server is stopped if needed and deleted with its disks and snapshots. The customer loses it immediately.',
@@ -334,11 +327,6 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       || (v.owner ?? '').toLowerCase().includes(q)
       || (v.label ?? '').toLowerCase().includes(q));
 
-    const options = (selected) => `
-      <option value="">Not assigned</option>
-      ${st.users.map((u) =>
-        `<option value="${u.id}" ${u.id === selected ? 'selected' : ''}>${esc(u.email)}</option>`).join('')}`;
-
     root.querySelector('#vm-rows').innerHTML = rows.length ? rows.map((v) => `
       <tr data-vmid="${v.vmid}">
         <td class="mono">${v.vmid}</td>
@@ -354,133 +342,138 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
           ${expiryTag(v)}
         </td>
         <td class="muted">${esc(v.node ?? '–')}</td>
+        <td class="server-text">${v.owner ? esc(v.owner) : '<span class="muted">Not assigned</span>'}</td>
+        <td class="server-text">${esc(v.label || v.name || '—')}</td>
         <td>
-          <select data-owner aria-label="Customer for server ${v.vmid}" ${v.status === 'missing' && !v.userId ? 'disabled' : ''}>
-            ${options(v.userId)}
-          </select>
+          <span class="mono">${esc(v.sshUser || '—')}</span>
+          ${v.sshPublicHost ? `<small class="muted server-access-state">Public SSH configured</small>` : ''}
+          ${v.terminal?.state ? `<small class="muted server-access-state" role="status">${terminalStatus(v)}</small>` : ''}
         </td>
-        <td>
-          <input data-label value="${esc(v.label ?? '')}" placeholder="${esc(v.name || `Server ${v.vmid}`)}"
-                 maxlength="80" aria-label="Name shown to customer for server ${v.vmid}" ${v.userId ? '' : 'disabled'}>
-        </td>
-        <td>
-          <div class="admin-ssh-user">
-            <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
-                   class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId || v.terminal?.available ? '' : 'disabled'}>
-            ${v.sshUser && v.state === 'ready' && v.status !== 'missing' ? `
-              <span class="public-ssh-control">
-                <button class="icon-btn act public-ssh-trigger" type="button" data-edit-public-ssh
-                        data-configured="${Boolean(v.sshPublicHost)}" aria-haspopup="dialog"
-                        aria-label="Public SSH for server ${v.vmid}" aria-describedby="public-ssh-tip-${v.vmid}">
-                  ${icon('terminal', { size: 18 })}
-                </button>
-                <span class="public-ssh-tooltip" id="public-ssh-tip-${v.vmid}" role="tooltip">
-                  ${v.sshPublicHost ? 'Edit public SSH · Configured' : 'Set up public SSH · Not configured'}
-                </span>
-              </span>` : ''}
-          </div>
-        </td>
-        <td class="actions">
-          <div class="server-row-actions">
-            <div class="server-row-controls">${serverActions(v)}</div>
-            ${v.terminal?.state ? `<div class="terminal-enrollment-status">
-              <small class="muted" data-terminal-state role="status">${({
-              pending: 'Enrollment pending', enabled: 'Terminal enabled',
-              failed: 'Enrollment failed', revoking: 'Revocation pending', revoke_failed: 'Revocation failed',
-            })[v.terminal.state] ?? ''}</small>
-            ${v.terminal.available && v.status === 'running' && ['failed', 'revoke_failed'].includes(v.terminal.state)
-              ? `<button class="btn small" data-terminal-retry="${v.terminal.state === 'failed' ? 'enable' : 'revoke'}">Retry</button>` : ''}
-            </div>` : ''}
-          </div>
-        </td>
+        <td class="actions">${serverActions(v)}</td>
       </tr>`).join('')
       : `<tr><td colspan="7" class="muted">No servers match “${esc(st.filter)}”.</td></tr>`;
   }
 
-  async function saveAssignment(row, terminalOverride) {
-    const vmid = Number(row.dataset.vmid);
-    const vm = st.vms.find((v) => v.vmid === vmid);
-    const select = row.querySelector('[data-owner]');
-    const input = row.querySelector('[data-label]');
-    const sshInput = row.querySelector('[data-ssh-user]');
-    const terminal = row.querySelector('[data-linux-terminal]');
-    const userId = select.value ? Number(select.value) : null;
-    const label = input.value.trim();
-    const sshUser = sshInput.value.trim();
-
-    select.disabled = input.disabled = sshInput.disabled = true;
-    try {
-      if (!userId) {
-        await unassignServer(vm);
-      } else {
-        const res = await api(`/api/admin/vms/${vmid}`, {
-          method: 'PUT',
-          body: { userId, ...(label ? { label } : {}), ...(sshUser ? { sshUser } : {}),
-            ...(terminalOverride !== undefined ? { linuxTerminal: terminalOverride }
-              : terminal && !terminal.disabled ? { linuxTerminal: terminal.checked } : {}) },
-        });
-        const ownerChanged = vm.userId !== userId;
-        Object.assign(vm, { userId, owner: res.owner, label: res.label, sshUser: res.sshUser, terminal: res.terminal,
-          sshPublicHost: res.sshPublicHost, sshPublicPort: res.sshPublicPort });
-        toast(ownerChanged ? `Server ${vmid} assigned to ${res.owner}` : 'Name saved');
-      }
-    } catch (err) {
-      fail(err);
-    }
-    renderServerRows();
-  }
-
-  function editPublicSsh(vm) {
-    const dialog = document.getElementById('public-ssh-dialog');
+  function editServer(vm) {
+    const dialog = document.getElementById('edit-server-dialog');
     const form = dialog.querySelector('form');
-    const { host, port } = form.elements;
+    const { customer, label, sshUser, host, port, terminal, expiry, expiresAt } = form.elements;
     const error = dialog.querySelector('[role=alert]');
-    const remove = dialog.querySelector('[value=remove]');
-    const controls = [...form.querySelectorAll('input, button')];
-    const { vmid, userId, sshUser } = vm;
-    dialog.querySelector('#public-ssh-server').textContent = `${vm.label || vm.name || 'Server'} · VM ${vmid} · ${sshUser}`;
+    const details = dialog.querySelector('.server-edit-fields');
+    const save = dialog.querySelector('[value=save]');
+    const unassign = dialog.querySelector('[value=unassign]');
+    const cancellation = dialog.querySelector('[value=cancel]');
+    const scopeNote = dialog.querySelector('#edit-server-scope');
+    const missing = vm.status === 'missing';
+    const idle = !vm.userId || ['ready', 'failed'].includes(vm.state);
+    const editable = !missing && idle;
+    const terminalState = vm.terminal?.state;
+    const terminalIdle = !['pending', 'revoking'].includes(terminalState);
+    dialog.querySelector('#edit-server-name').textContent = `${vm.name || vm.label || 'Missing server'} · VM ${vm.vmid}`;
+    dialog.querySelector('#edit-server-unavailable').hidden = editable;
+    dialog.querySelector('#edit-server-unavailable').textContent = missing ? 'This server is missing from Proxmox.' : 'Wait for the current server operation to finish.';
+    details.hidden = !editable;
+    details.disabled = !editable;
+    save.hidden = !editable;
+    unassign.hidden = !vm.userId || (!missing && !idle);
+    unassign.textContent = missing ? 'Remove from panel' : 'Unassign';
+    customer.replaceChildren(new Option('Select a customer', ''), ...st.users.map(u => new Option(u.email, u.id)));
+    customer.value = vm.userId ?? '';
+    label.value = vm.label ?? '';
+    label.placeholder = vm.name || '';
+    sshUser.value = vm.sshUser ?? '';
     host.value = vm.sshPublicHost ?? '';
     port.value = vm.sshPublicPort ?? '';
-    remove.hidden = !vm.sshPublicHost;
+    const publicFields = dialog.querySelector('#edit-server-public-ssh');
+    publicFields.disabled = !!vm.userId && vm.state !== 'ready';
+
+    dialog.querySelector('#edit-server-terminal-status').textContent = terminalStatus(vm);
+    terminal.replaceChildren(new Option('Keep current state', ''));
+    if (terminalIdle && vm.terminal?.available && !vm.createdByCustomer && !['enabled', 'revoke_failed'].includes(terminalState)) {
+      terminal.add(new Option(terminalState === 'failed' ? 'Retry enrollment' : 'Enable', 'enable'));
+    }
+    if (terminalIdle && terminalState) {
+      terminal.add(new Option(terminalState === 'revoke_failed' ? 'Retry revocation' : 'Disable', 'disable'));
+    }
+    terminal.disabled = terminal.options.length === 1;
+
+    const currentExpiry = vm.expiry?.expiresAt ? day(vm.expiry.expiresAt) : 'No expiry';
+    dialog.querySelector('#edit-server-expiry-status').textContent = vm.expiry?.expired ? `Expired on ${currentExpiry}` : currentExpiry;
+    expiry.value = '';
+    expiresAt.value = vm.expiry?.expiresAt?.slice(0, 10) ?? '';
+    expiresAt.min = new Date().toISOString().slice(0, 10);
+    function updateExpiry() {
+      const settingDate = expiry.value === 'date';
+      expiresAt.closest('label').hidden = !settingDate;
+      expiresAt.disabled = !settingDate;
+      expiresAt.required = settingDate;
+    }
+    expiry.onchange = updateExpiry;
+    updateExpiry();
+
+    let previousOwner = customer.value;
+    let previousUser = sshUser.value;
+    function updateSshScope() {
+      const user = sshUser.value.trim();
+      if (customer.value === previousOwner && user === previousUser) return;
+      previousOwner = customer.value;
+      previousUser = user;
+      host.value = port.value = '';
+      scopeNote.hidden = Number(customer.value || 0) === (vm.userId ?? 0) && user === (vm.sshUser ?? '');
+    }
+    scopeNote.hidden = true;
+    customer.onchange = sshUser.oninput = updateSshScope;
+
     error.textContent = '';
     let saving = false;
     dialog.oncancel = (event) => { if (saving) event.preventDefault(); };
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (event.submitter?.value === 'cancel') { dialog.close(); return; }
       if (saving) return;
-      const clearing = event.submitter?.value === 'remove';
-      const nextHost = clearing ? null : host.value.trim() || null;
-      const nextPort = clearing || !port.value ? null : port.valueAsNumber;
-      if (!clearing && (!nextHost || nextPort == null)) {
-        error.textContent = 'Enter both the SSH host and external port.';
-        (nextHost ? port : host).focus();
+      const action = event.submitter?.value;
+      if (action === 'cancel') { dialog.close(); return; }
+      if (action === 'unassign') { dialog.close(); await unassignServer(vm); return; }
+      if (!editable) return;
+      const userId = Number(customer.value);
+      const user = sshUser.value.trim();
+      const nextHost = publicFields.disabled ? vm.sshPublicHost : host.value.trim() || null;
+      const nextPort = publicFields.disabled ? vm.sshPublicPort : port.value ? port.valueAsNumber : null;
+      if (Boolean(nextHost) !== (nextPort != null) || (nextHost && !user)) {
+        error.textContent = 'Public SSH requires a login user, host and external port. Clear both host and port to remove it.';
         return;
       }
+      const body = { userId, label: label.value.trim(), ...(user ? { sshUser: user } : {}), expectedVersion: vm.editVersion };
+      const newSshScope = userId !== vm.userId || user !== (vm.sshUser ?? '');
+      if (!publicFields.disabled && (newSshScope || nextHost !== vm.sshPublicHost || nextPort !== vm.sshPublicPort)) {
+        body.publicSsh = { host: nextHost, port: nextPort };
+      }
+      if (terminal.value) body.linuxTerminal = terminal.value === 'enable';
+      if (expiry.value) {
+        if (expiry.value === 'date') body.expiryChange = { expiresAt: expiresAt.value };
+        else if (expiry.value === 'clear') body.expiryChange = { expiresAt: null };
+        else body.expiryChange = { extendDays: Number(expiry.value) };
+      }
+      saving = details.disabled = save.disabled = unassign.disabled = cancellation.disabled = true;
       error.textContent = '';
-      saving = true;
-      controls.forEach((control) => { control.disabled = true; });
       try {
-        const result = await api(`/api/admin/vms/${vmid}/public-ssh`, {
-          method: 'PUT', body: { userId, sshUser, host: nextHost, port: nextPort },
-        });
-        const current = st.vms.find((entry) => entry.vmid === vmid);
-        if (current?.userId === userId && current.sshUser === sshUser) Object.assign(current, result);
+        await api(`/api/admin/vms/${vm.vmid}`, { method: 'PUT', body });
         dialog.close();
-        if (st.tab === 'servers') {
-          renderServerRows();
-          root.querySelector(`tr[data-vmid="${vmid}"] [data-edit-public-ssh]`)?.focus();
-        }
-        toast(clearing ? 'Public SSH access removed' : 'Public SSH access saved');
+        toast('Server settings saved');
+        await load({ quiet: true });
+        root.querySelector(`tr[data-vmid="${vm.vmid}"] [data-edit-server]`)?.focus();
       } catch (err) {
-        error.textContent = err.message;
+        if (dialog.open) {
+          error.textContent = err.message;
+          if (err.message === 'Server settings changed. Reopen the editor and try again.') await load({ quiet: true });
+        }
+        else fail(err);
       } finally {
-        saving = false;
-        controls.forEach((control) => { control.disabled = false; });
+        saving = save.disabled = unassign.disabled = cancellation.disabled = false;
+        details.disabled = !editable;
       }
     };
     dialog.showModal();
-    host.focus();
+    if (editable) customer.focus();
   }
 
   const unassigning = new Set();
@@ -1067,35 +1060,6 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
     return `<span class="tag" title="${v.expiryManual ? 'Set for this server' : "From the customer's rule"}">Expires ${esc(day(e.expiresAt))}</span>`;
   }
 
-  /** Set, extend or remove a server's expiry. */
-  async function editServerExpiry(vm) {
-    const dialog = document.getElementById('expiry-dialog');
-    const form = document.getElementById('expiry-form');
-    document.getElementById('ex-title').textContent = `Expiry of ${vm.label || vm.name} (${vm.vmid})`;
-    const e = vm.expiry;
-    document.getElementById('ex-state').textContent = !e ? 'This server does not expire.'
-      : e.expired ? `Expired on ${day(e.expiredAt)}${e.deleteAt ? `; deleted on ${day(e.deleteAt)} unless extended` : '; assigned by you, so it is not deleted automatically'}.`
-        : `Expires on ${day(e.expiresAt)}.`;
-    form.date.value = e && !e.expired ? e.expiresAt.slice(0, 10) : '';
-    form.date.min = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-    document.getElementById('ex-remove').hidden = !e;
-    form.date.onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); dialog.close('ok'); } };
-    dialog.returnValue = '';
-    dialog.showModal();
-    const result = await new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
-    let body = null;
-    if (result === 'ok') body = form.date.value ? { expiresAt: form.date.value } : null;
-    if (result === 'plus7') body = { extendDays: 7 };
-    if (result === 'plus30') body = { extendDays: 30 };
-    if (result === 'remove') body = { expiresAt: null };
-    if (!body) return;
-    try {
-      const r = await api(`/api/admin/vms/${vm.vmid}/expiry`, { method: 'PUT', body });
-      toast(r.expiry ? `${vm.label || vm.name} now expires on ${day(r.expiry.expiresAt)}` : `${vm.label || vm.name} no longer expires`);
-      load({ quiet: true });
-    } catch (err) { fail(err); }
-  }
-
   function expiryRuleText(u) {
     if (u.expiryMode === 'after_creation') return `Servers expire ${u.expiryDays} days after creation`;
     if (u.expiryMode === 'fixed_date') return `Servers expire on ${day(`${u.expiryDate}T12:00:00`)}`;
@@ -1611,16 +1575,10 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       return;
     }
 
-    if (t.hasAttribute('data-edit-public-ssh')) {
+    if (t.hasAttribute('data-edit-server')) {
       const vmid = Number(t.closest('tr[data-vmid]').dataset.vmid);
       const vm = st.vms.find((entry) => entry.vmid === vmid);
-      if (vm) editPublicSsh(vm);
-      return;
-    }
-
-    if (t.dataset.terminalRetry) {
-      t.disabled = true;
-      await saveAssignment(t.closest('tr[data-vmid]'), t.dataset.terminalRetry === 'enable');
+      if (vm) editServer(vm);
       return;
     }
 
@@ -1830,13 +1788,6 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
       form.password.disabled = on;
       return;
     }
-    const row = e.target.closest('tr[data-vmid]');
-    if (row && e.target.matches('[data-owner], [data-label], [data-ssh-user], [data-linux-terminal]')
-      && (e.target.matches('[data-owner]') || row.querySelector('[data-owner]').value)) saveAssignment(row);
-  });
-
-  root.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.matches('[data-label], [data-ssh-user]')) e.target.blur(); // blur fires "change"
   });
 
   root.addEventListener('input', (e) => {
