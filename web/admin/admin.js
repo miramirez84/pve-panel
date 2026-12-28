@@ -381,15 +381,17 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
           </div>
         </td>
         <td class="actions">
-          ${serverActions(v)}
-          ${v.terminal?.state ? `<div class="terminal-enrollment-status">
-            <small class="muted" data-terminal-state role="status">${({
-            pending: 'Enrollment pending', enabled: 'Terminal enabled',
-            failed: 'Enrollment failed', revoking: 'Revocation pending', revoke_failed: 'Revocation failed',
-          })[v.terminal.state] ?? ''}</small>
-          ${v.terminal.available && v.status === 'running' && ['failed', 'revoke_failed'].includes(v.terminal.state)
-            ? `<button class="btn small" data-terminal-retry="${v.terminal.state === 'failed' ? 'enable' : 'revoke'}">Retry</button>` : ''}
-          </div>` : ''}
+          <div class="server-row-actions">
+            <div class="server-row-controls">${serverActions(v)}</div>
+            ${v.terminal?.state ? `<div class="terminal-enrollment-status">
+              <small class="muted" data-terminal-state role="status">${({
+              pending: 'Enrollment pending', enabled: 'Terminal enabled',
+              failed: 'Enrollment failed', revoking: 'Revocation pending', revoke_failed: 'Revocation failed',
+            })[v.terminal.state] ?? ''}</small>
+            ${v.terminal.available && v.status === 'running' && ['failed', 'revoke_failed'].includes(v.terminal.state)
+              ? `<button class="btn small" data-terminal-retry="${v.terminal.state === 'failed' ? 'enable' : 'revoke'}">Retry</button>` : ''}
+            </div>` : ''}
+          </div>
         </td>
       </tr>`).join('')
       : `<tr><td colspan="7" class="muted">No servers match “${esc(st.filter)}”.</td></tr>`;
