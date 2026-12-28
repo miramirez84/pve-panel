@@ -11,7 +11,9 @@ const signIn = async (page) => {
 test('lists servers with the customer assignment', async ({ page }) => {
   await signIn(page);
   const row = page.locator('tr[data-vmid="101"]');
-  await expect(row.locator('select')).toHaveValue(/\d+/);
+  await expect(row.getByText('lena@example.com', { exact: true })).toBeVisible();
+  await expect(row.locator('input, select, textarea')).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Edit server 101' })).toBeVisible();
   await expect(row.locator('[data-server-action="start"]')).toBeVisible();
 });
 

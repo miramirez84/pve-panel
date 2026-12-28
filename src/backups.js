@@ -1,4 +1,4 @@
-import { assertTerminalRetired } from './terminal-enrollment.js';
+import { assertTerminalRetired, assertTerminalRestoreSafe } from './terminal-enrollment.js';
 import { assertNoWebExposure } from './publications.js';
 import { assertSshAccessIdle } from './sshkeys.js';
 // Backups for customers, stored on a Proxmox Backup Server (or any backup
@@ -255,6 +255,7 @@ function insertJob(row, action, kind, options = null) {
   const current = db.prepare('SELECT * FROM vms WHERE vmid=? AND user_id=?').get(row.vmid,row.user_id);
   if (!current || current.state !== 'ready') throw new BackupError(409, 'Server assignment or operation changed; refresh and try again');
   if (action === 'restore') {
+    assertTerminalRestoreSafe(row.vmid);
     assertNoWebExposure(row.vmid);
     if (current.ssh_user || current.ssh_password_disabled || db.prepare("SELECT 1 FROM audit_log WHERE vmid=? AND (action LIKE 'ssh_%' OR action='admin_ssh_access_retired') LIMIT 1").get(row.vmid) || db.prepare('SELECT 1 FROM vm_ssh_keys WHERE vmid=?').get(row.vmid)) throw new BackupError(409, 'Restore requires provider review of managed SSH access and historical keys');
   }
@@ -340,7 +341,7 @@ async function readRestoreConfig(guest, volid) {
 }
 
 export async function startRestore(req, row, guest, { volid, backupFirst = true, start = null }) {
-  assertTerminalRetired(row.vmid);
+  assertTerminalRestoreSafe(row.vmid);
   if (!backupsAvailableFor(row.user_id)) throw new BackupError(403, 'Backups are not available for your account');
   busyCheck(row.vmid);
   if (activeWindowsUpdate(row.vmid)) throw new BackupError(409, 'Windows updates are being installed. Restore after they have finished.');
@@ -379,7 +380,7 @@ export async function startRestore(req, row, guest, { volid, backupFirst = true,
     }
   }
   const wasRunning = guest.status === 'running';
-  assertTerminalRetired(row.vmid);
+  assertTerminalRestoreSafe(row.vmid);
   audit(req, row.vmid, 'backup_restore_started', { backup: volid, backupFirst });
   return insertJob(row, 'restore', null, { volid, backupFirst: !!backupFirst, start: start ?? wasRunning });
 }

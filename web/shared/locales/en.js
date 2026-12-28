@@ -1,7 +1,11 @@
 export default {
+  "Restore requires provider review of historical Linux terminal access": "Restore requires provider review of historical Linux terminal access",
   "Contact your provider to review and recover the server.": "Contact your provider to review and recover the server.",
   "Restore failed": "Restore failed",
   "Restoring backup…": "Restoring backup…",
+  "Public SSH access": "Public SSH access",
+  "Copy command": "Copy command",
+  "Copy failed. Select the command and copy it manually.": "Copy failed. Select the command and copy it manually.",
   "Hardware configuration": "Hardware configuration",
   "General information": "General information",
   "Processor": "Processor",

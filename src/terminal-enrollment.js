@@ -14,6 +14,8 @@ const script = readFileSync(new URL('./terminal-enroll-guest.py', import.meta.ur
 const configPath = process.env.TERMINAL_ENROLLMENTS;
 export const automaticTargets = new Map(Object.entries(configPath ? JSON.parse(readFileSync(configPath, 'utf8')) : {}));
 
+export const staticTargets = new Map(Object.entries(process.env.TERMINAL_TARGETS
+  ? JSON.parse(readFileSync(process.env.TERMINAL_TARGETS, 'utf8')) : {}));
 const principals = new Set();
 const caKeys = new Set();
 for (const [id, target] of automaticTargets) {
@@ -89,6 +91,15 @@ export function queueTerminalAssignment(req, vmid, owner, user, enabled) {
 export function assertTerminalRetired(vmid) {
   if (find.get(vmid)) {
     throw Object.assign(new Error('Disable Terminal Linux and verify revocation before this operation'), { statusCode: 409 });
+  }
+}
+
+export function assertTerminalRestoreSafe(vmid) {
+  assertTerminalRetired(vmid);
+  const target = automaticTargets.get(String(vmid));
+  if (staticTargets.has(String(vmid)) || (target && retired.get(target.principal))
+    || db.prepare("SELECT 1 FROM audit_log WHERE vmid=? AND action GLOB 'linux_terminal_*' LIMIT 1").get(vmid)) {
+    throw Object.assign(new Error('Restore requires provider review of historical Linux terminal access'), { statusCode: 409 });
   }
 }
 

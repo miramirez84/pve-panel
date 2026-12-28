@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import bcrypt from 'bcryptjs';
 import { adminUnassign, assertSshAccessIdle } from '../sshkeys.js';
 import {
@@ -34,6 +35,64 @@ const PASSWORD = { type: 'string', minLength: 12, maxLength: 200 };
 
 function badRequest(reply, error) {
   return reply.code(400).send({ error });
+}
+
+function isSshHost(host) {
+  if (host.includes(':')) return /^[0-9a-f:.]+$/i.test(host) && isIP(host) === 6;
+  if (/^[0-9.]+$/.test(host)) return isIP(host) === 4;
+  return host.replace(/\.$/, '').split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label));
+}
+
+const publicSshProperties = {
+  host: { type: ['string', 'null'], maxLength: 253 },
+  port: { type: ['integer', 'null'], minimum: 1, maximum: 65535 },
+};
+const expiryProperties = {
+  expiresAt: { type: ['string', 'null'], maxLength: 40 },
+  extendDays: { type: 'integer', minimum: 1, maximum: 3650 },
+};
+
+function publicSshValue({ host, port }) {
+  host = host?.trim() || null;
+  if ((host === null) !== (port === null)) {
+    throw badInput('Enter both the public SSH host and port, or leave both blank');
+  }
+  if (host && !isSshHost(host)) throw badInput('Enter an IP address or DNS name without a scheme or port');
+  return { host, port };
+}
+
+function badInput(message) {
+  return Object.assign(new Error(message), { statusCode: 400 });
+}
+
+function expiryChangeValue({ expiresAt, extendDays }) {
+  if ((expiresAt !== undefined) === (extendDays !== undefined)) {
+    throw badInput('Choose one expiry change');
+  }
+  if (extendDays !== undefined) return { extendDays };
+  if (!expiresAt) return { expiresAt: null };
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(expiresAt);
+  const time = Date.parse(dateOnly ? `${expiresAt}T23:59:59Z` : expiresAt);
+  if (!Number.isFinite(time)) throw badInput('Invalid date');
+  const iso = new Date(time).toISOString();
+  if (dateOnly && iso.slice(0, 10) !== expiresAt) throw badInput('Invalid date');
+  if (time <= Date.now()) throw badInput('Choose a date in the future');
+  return { expiresAt: iso };
+}
+
+function saveExpiryChange(req, vmid, change) {
+  if (change.extendDays !== undefined) {
+    const expiresAt = extendServer(vmid, change.extendDays);
+    audit(req, vmid, 'server_expiry_extended', { by: 'admin', days: change.extendDays, expiresAt });
+    return;
+  }
+  setServerExpiry(vmid, change.expiresAt);
+  audit(req, vmid, change.expiresAt ? 'server_expiry_set' : 'server_expiry_removed', { expiresAt: change.expiresAt });
+}
+
+function vmEditVersion(row, terminal) {
+  return JSON.stringify([row?.user_id, row?.label, row?.ssh_user, row?.ssh_public_host, row?.ssh_public_port,
+    row?.expires_at, row?.expiry_manual, row?.expired_at, row?.ssh_password_disabled, row?.state, terminal.state]);
 }
 
 export default async function adminRoutes(app) {
@@ -295,11 +354,13 @@ export default async function adminRoutes(app) {
       .filter((g) => !g.template)
       .map((g) => {
         const o = owners.get(Number(g.vmid));
+        const terminal = terminalEnrollment(Number(g.vmid));
         return {
           vmid: Number(g.vmid), name: g.name ?? '', node: g.node, type: g.type, status: g.status,
           userId: o?.user_id ?? null, owner: o?.email ?? null, label: o?.label ?? null,
           sshUser: o?.ssh_user ?? null,
-          terminal: terminalEnrollment(Number(g.vmid)),
+          sshPublicHost: o?.ssh_public_host ?? null, sshPublicPort: o?.ssh_public_port ?? null,
+          terminal, editVersion: vmEditVersion(o, terminal),
           restoreJob: restoreStatus(o),
           state: o?.state ?? null, createdByCustomer: !!o?.created_by_customer,
           expiry: o ? expiryInfo(o, expSettings) : null, expiryManual: !!o?.expiry_manual,
@@ -311,6 +372,7 @@ export default async function adminRoutes(app) {
         list.push({ vmid, name: '', node: null, type: null, status: 'missing',
           userId: o.user_id, owner: o.email, label: o.label,
           sshUser: o.ssh_user ?? null,
+          sshPublicHost: o.ssh_public_host ?? null, sshPublicPort: o.ssh_public_port ?? null,
           terminal: terminalEnrollment(vmid),
           restoreJob: restoreStatus(o),
           state: o.state, createdByCustomer: !!o.created_by_customer,
@@ -334,12 +396,17 @@ export default async function adminRoutes(app) {
           userId: { type: 'integer' }, label: { type: 'string', maxLength: 80 },
           sshUser: { type: 'string', pattern: '^[a-z_][a-z0-9_-]{0,31}$' },
           linuxTerminal: { type: 'boolean' },
+          expectedVersion: { type: 'string', maxLength: 1024 },
+          publicSsh: { type: 'object', required: ['host', 'port'], additionalProperties: false, properties: publicSshProperties },
+          expiryChange: { type: 'object', additionalProperties: false, properties: expiryProperties },
         },
       },
     },
   }, async (req, reply) => {
     const vmid = Number(req.params.vmid);
     const user = db.prepare('SELECT id, email FROM users WHERE id = ?').get(req.body.userId);
+    const endpointUpdate = req.body.publicSsh && publicSshValue(req.body.publicSsh);
+    const expiryUpdate = req.body.expiryChange && expiryChangeValue(req.body.expiryChange);
     if (!user) return badRequest(reply, 'That customer no longer exists');
     const guest = await locateGuest(vmid);
     if (req.body.linuxTerminal === true && guest.type === 'qemu'
@@ -352,6 +419,13 @@ export default async function adminRoutes(app) {
     const previous = db.prepare('SELECT * FROM vms WHERE vmid = ?').get(vmid);
     if (previous?.state === 'failed' && restoreStatus(previous) && previous.user_id !== user.id) {
       return reply.code(409).send({ error: 'Review and recover the failed restore before changing the owner' });
+    }
+    if (req.body.expectedVersion !== undefined && req.body.expectedVersion !== vmEditVersion(previous, terminalEnrollment(vmid))) {
+      return reply.code(409).send({ error: 'Server settings changed. Reopen the editor and try again.' });
+    }
+    if (endpointUpdate?.host && !sshUser) return badRequest(reply, 'Set the SSH user before publishing access details');
+    if (endpointUpdate?.host && previous && previous.state !== 'ready') {
+      return reply.code(409).send({ error: 'Public SSH settings require a ready server assignment' });
     }
     checkTerminalAssignment(vmid, guest, user.id, sshUser, req.body.linuxTerminal);
     if (previous && previous.user_id !== user.id) {
@@ -374,6 +448,9 @@ export default async function adminRoutes(app) {
         ON CONFLICT(vmid) DO UPDATE SET user_id = excluded.user_id, type = excluded.type,
           label = excluded.label, ssh_user = excluded.ssh_user
       `).run(vmid, user.id, guest.type, label, sshUser);
+      if (changesSshScope) {
+        db.prepare('UPDATE vms SET ssh_public_host = NULL, ssh_public_port = NULL WHERE vmid = ?').run(vmid);
+      }
       if (previous && previous.user_id !== user.id) db.prepare('UPDATE web_vm_settings SET enabled=0 WHERE vmid=?').run(vmid);
       const renamedOnly = previous?.user_id === user.id;
       if (!renamedOnly) {
@@ -382,6 +459,12 @@ export default async function adminRoutes(app) {
                     expiry_notified = NULL, self_extended = 0, ssh_password_disabled = 0 WHERE vmid = ?`).run(vmid);
         applyCustomerRule(user.id);       // e.g. the customer's fixed end date
       }
+      if (endpointUpdate) {
+        const { host, port } = endpointUpdate;
+        db.prepare('UPDATE vms SET ssh_public_host = ?, ssh_public_port = ? WHERE vmid = ?').run(host, port, vmid);
+        audit(req, vmid, 'admin_vm_public_ssh_update', { host, port });
+      }
+      if (expiryUpdate) saveExpiryChange(req, vmid, expiryUpdate);
       audit(req, vmid, renamedOnly ? 'admin_vm_update' : 'admin_vm_assign', { email: user.email, label, sshUser });
       terminal = queueTerminalAssignment(req, vmid, user.id, sshUser, req.body.linuxTerminal);
       db.exec('COMMIT');
@@ -390,7 +473,33 @@ export default async function adminRoutes(app) {
       throw error;
     }
     invalidateGuestCache();
-    return { vmid, userId: user.id, owner: user.email, label, sshUser, type: guest.type, terminal };
+    const endpoint = db.prepare('SELECT ssh_public_host, ssh_public_port FROM vms WHERE vmid = ?').get(vmid);
+    return { vmid, userId: user.id, owner: user.email, label, sshUser, type: guest.type, terminal,
+      sshPublicHost: endpoint.ssh_public_host, sshPublicPort: endpoint.ssh_public_port };
+  });
+
+  app.put('/api/admin/vms/:vmid/public-ssh', {
+    schema: {
+      body: {
+        type: 'object', required: ['userId', 'sshUser', 'host', 'port'], additionalProperties: false,
+        properties: {
+          userId: { type: 'integer', minimum: 1 },
+          sshUser: { type: 'string', pattern: '^[a-z_][a-z0-9_-]{0,31}$' },
+          ...publicSshProperties,
+        },
+      },
+    },
+  }, async (req, reply) => {
+    const vmid = Number(req.params.vmid);
+    const { userId, sshUser } = req.body;
+    const { host, port } = publicSshValue(req.body);
+    const result = db.prepare(`
+      UPDATE vms SET ssh_public_host = ?, ssh_public_port = ?
+      WHERE vmid = ? AND user_id = ? AND ssh_user = ? AND state = 'ready'
+    `).run(host, port, vmid, userId, sshUser);
+    if (!result.changes) return reply.code(409).send({ error: 'The SSH assignment changed. Refresh the server list.' });
+    audit(req, vmid, 'admin_vm_public_ssh_update', { host, port });
+    return { sshPublicHost: host, sshPublicPort: port };
   });
 
   // ---- Expiry ------------------------------------------------------------------
@@ -400,29 +509,14 @@ export default async function adminRoutes(app) {
       body: {
         type: 'object',
         additionalProperties: false,
-        properties: {
-          expiresAt: { type: ['string', 'null'], maxLength: 40 },
-          extendDays: { type: 'integer', minimum: 1, maximum: 3650 },
-        },
+        properties: expiryProperties,
       },
     },
   }, async (req, reply) => {
     const vmid = Number(req.params.vmid);
     const row = db.prepare('SELECT * FROM vms WHERE vmid = ?').get(vmid);
     if (!row) return reply.code(404).send({ error: 'Only servers assigned to a customer can expire' });
-    if (req.body.extendDays) {
-      const at = extendServer(vmid, req.body.extendDays);
-      audit(req, vmid, 'server_expiry_extended', { by: 'admin', days: req.body.extendDays, expiresAt: at });
-    } else if ('expiresAt' in req.body) {
-      const value = req.body.expiresAt
-        ? (/^\d{4}-\d{2}-\d{2}$/.test(req.body.expiresAt) ? new Date(`${req.body.expiresAt}T23:59:59`).toISOString() : req.body.expiresAt)
-        : null;
-      if (value && Date.parse(value) <= Date.now()) return badRequest(reply, 'Choose a date in the future');
-      setServerExpiry(vmid, value);
-      audit(req, vmid, value ? 'server_expiry_set' : 'server_expiry_removed', { expiresAt: value });
-    } else {
-      return badRequest(reply, 'Nothing to change');
-    }
+    saveExpiryChange(req, vmid, expiryChangeValue(req.body));
     const updated = db.prepare('SELECT * FROM vms WHERE vmid = ?').get(vmid);
     return { vmid, expiry: expiryInfo(updated), expiryManual: !!updated.expiry_manual };
   });

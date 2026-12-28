@@ -1,10 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { audit, db } from '../db.js';
-import { automaticTargets, automaticTerminalTarget } from '../terminal-enrollment.js';
+import { automaticTargets, automaticTerminalTarget, staticTargets } from '../terminal-enrollment.js';
 
 const helper = fileURLToPath(new URL('../terminal-ssh.py', import.meta.url));
 const active = new Map();
@@ -17,8 +16,7 @@ export function closeLinuxTerminal(req) {
 export default async function terminalRoutes(app) {
   if (!process.env.TERMINAL_TARGETS && !automaticTargets.size) return;
 
-  const targets = new Map(Object.entries(process.env.TERMINAL_TARGETS
-    ? JSON.parse(readFileSync(process.env.TERMINAL_TARGETS, 'utf8')) : {}));
+  const targets = staticTargets;
   const origin = new URL(process.env.TERMINAL_ORIGIN);
   if (origin.protocol !== 'https:' && !(origin.protocol === 'http:' && origin.hostname === '127.0.0.1')) {
     throw new Error('The Linux terminal requires HTTPS or local test access');

@@ -609,10 +609,6 @@ img.brand-logo { width: auto; max-width: 180px; object-fit: contain; }
 .table input.narrow { min-width: 110px; width: 130px; }
 .table .actions { text-align: right; white-space: nowrap; }
 .table .actions .btn { padding: 7px 10px; font-size: 13px; }
-.terminal-enrollment-check { cursor: pointer; white-space: nowrap; }
-.terminal-enrollment-check input { width: auto; margin: 0; accent-color: var(--signal); }
-.terminal-enrollment-check:has(input:disabled) { cursor: default; opacity: .65; }
-.terminal-enrollment-status { margin-top: 4px; }
 .row-warn td { background: color-mix(in srgb, var(--warn) 8%, transparent); }
 .tag {
   display: inline-block; margin-left: 6px; padding: 1px 8px;
@@ -1220,6 +1216,24 @@ dialog::backdrop { backdrop-filter: blur(4px); }
 .schedule-grid :is(select, input, .btn) { height: 46px; box-sizing: border-box; }
 .file-list a.btn, .backup-list a.btn { text-decoration: none; }
 .choice-tag { font-weight: 600; margin-left: 4px; vertical-align: 1px; }
+
+.server-text { overflow-wrap: anywhere; }
+.server-access-state { display: block; margin-top: 3px; }
+dialog#edit-server-dialog { width: min(640px, calc(100vw - 32px)); max-width: none; }
+.admin-server-edit fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+.admin-server-edit h3, .admin-server-edit p { margin: 0; }
+.admin-server-edit :is(h2, h3, label, input, select, option, button, small, p),
+.admin-server-edit input::placeholder { font-weight: 400; }
+.admin-server-edit header p { margin-top: 4px; }
+.server-edit-fields { display: grid; gap: 16px; }
+.server-edit-section { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 10px; }
+.server-edit-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.server-edit-pair input, .server-edit-pair select { width: 100%; }
+.server-edit-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.server-edit-actions .row { margin-inline-start: auto; }
+.admin-server-edit .form-error:empty { display: none; }
+@media (max-width: 520px) { .server-edit-pair { grid-template-columns: 1fr; } }
+.public-ssh-card code { overflow-wrap: anywhere; }
 
 /* Server summary */
 .overview-facts {

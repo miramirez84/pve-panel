@@ -10,8 +10,8 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
   <link rel="apple-touch-icon" href="/shared/apple-touch-icon.png?v=20261219-1">
-  <link rel="stylesheet" href="/shared/styles.css?v=20261219-1-enrollment-2">
-  <script type="module" src="/main.js?v=20261227-restore-1"></script>
+  <link rel="stylesheet" href="/shared/styles.css?v=20261228-unified-1">
+  <script type="module" src="/main.js?v=20261228-unified-1"></script>
 </head>
 <body class="admin-page">
   <main id="login-view" class="login admin-login" hidden>
@@ -111,19 +111,50 @@
       </div>
     </form>
   </dialog>
-  <dialog id="expiry-dialog">
-    <form method="dialog" id="expiry-form" class="limits-form">
-      <h2 id="ex-title" class="h2"></h2>
-      <p id="ex-state" class="muted"></p>
-      <label>Expires on <input name="date" type="date"></label>
-      <div class="row">
-        <button value="plus7" class="btn" formnovalidate>+7 days</button>
-        <button value="plus30" class="btn" formnovalidate>+30 days</button>
-        <button value="remove" class="btn danger" id="ex-remove" formnovalidate>No expiry</button>
-      </div>
-      <div class="row end">
-        <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
-        <button value="ok" class="btn primary">Save date</button>
+  <dialog id="edit-server-dialog" aria-labelledby="edit-server-title" aria-describedby="edit-server-name">
+    <form method="dialog" class="limits-form admin-server-edit">
+      <header>
+        <h2 class="h2" id="edit-server-title">Edit server</h2>
+        <p class="muted" id="edit-server-name"></p>
+      </header>
+      <p class="muted" id="edit-server-unavailable" hidden></p>
+      <fieldset class="server-edit-fields">
+        <section class="server-edit-section" aria-labelledby="edit-assignment-heading">
+          <h3 id="edit-assignment-heading">Assignment</h3>
+          <div class="server-edit-pair">
+            <label>Customer <select name="customer" required></select></label>
+            <label>Name shown to customer <input name="label" maxlength="80"></label>
+          </div>
+        </section>
+        <section class="server-edit-section" aria-labelledby="edit-ssh-heading">
+          <h3 id="edit-ssh-heading">SSH access</h3>
+          <label>SSH user <input name="sshUser" class="mono" maxlength="32" pattern="[a-z_][a-z0-9_\-]{0,31}" spellcheck="false"></label>
+          <p class="muted small" id="edit-server-scope" hidden>Changing the customer or SSH user clears the previous public SSH details. You can enter a replacement before saving.</p>
+          <fieldset id="edit-server-public-ssh" class="server-edit-pair">
+            <label>Public SSH host <input name="host" class="mono" maxlength="253" spellcheck="false" autocomplete="off"></label>
+            <label>External SSH port <input name="port" class="mono" type="number" min="1" max="65535" step="1"></label>
+          </fieldset>
+        </section>
+        <section class="server-edit-section" aria-labelledby="edit-services-heading">
+          <h3 id="edit-services-heading">Terminal and expiry</h3>
+          <div class="server-edit-pair">
+            <label>Linux terminal <select name="terminal" aria-describedby="edit-server-terminal-status"></select><small id="edit-server-terminal-status" class="muted"></small></label>
+            <label>Expiry <select name="expiry" aria-describedby="edit-server-expiry-status">
+              <option value="">Keep current expiry</option><option value="date">Set date</option>
+              <option value="7">Extend by 7 days</option><option value="30">Extend by 30 days</option>
+              <option value="clear">No expiry</option>
+            </select><small id="edit-server-expiry-status" class="muted"></small></label>
+          </div>
+          <label hidden>Expiry date <input name="expiresAt" type="date"></label>
+        </section>
+      </fieldset>
+      <p class="form-error" role="alert"></p>
+      <div class="server-edit-actions">
+        <button value="unassign" class="btn danger" formnovalidate>Unassign</button>
+        <div class="row end">
+          <button value="cancel" class="btn ghost" formnovalidate>Cancel</button>
+          <button value="save" class="btn primary">Save changes</button>
+        </div>
       </div>
     </form>
   </dialog>

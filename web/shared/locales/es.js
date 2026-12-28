@@ -1,7 +1,11 @@
 export default {
+  "Restore requires provider review of historical Linux terminal access": "La restauración requiere que el proveedor revise el historial de acceso a la terminal Linux.",
   "Contact your provider to review and recover the server.": "Contacte a su proveedor para revisar y recuperar el servidor.",
   "Restore failed": "La restauración falló",
   "Restoring backup…": "Restaurando copia de seguridad…",
+  "Public SSH access": "Acceso SSH público",
+  "Copy command": "Copiar comando",
+  "Copy failed. Select the command and copy it manually.": "No se pudo copiar. Selecciona el comando y cópialo manualmente.",
   "Hardware configuration": "Configuración de hardware",
   "General information": "Información general",
   "Processor": "Procesador",
