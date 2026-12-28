@@ -71,3 +71,15 @@ test('terminal assets are served only through allowed vendor paths', async () =>
   }
   assert.equal((await fetch(stack.customerUrl + '/vendor/xterm/package.json')).status, 404);
 });
+
+test('static terminal targets cannot roll back snapshots even with SSH user cleared', async () => {
+  db.prepare('UPDATE vms SET ssh_user=NULL WHERE vmid=101').run();
+  try {
+    const r = await owner.post('/api/vms/101/snapshots/old/rollback');
+    assert.equal(r.status, 409, r.text);
+    assert.match(r.json.error, /historical Linux terminal access/);
+    assert.equal((await other.post('/api/vms/101/snapshots/old/rollback')).status, 404);
+  } finally {
+    db.prepare("UPDATE vms SET ssh_user='tester' WHERE vmid=101").run();
+  }
+});

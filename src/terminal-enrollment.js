@@ -94,6 +94,7 @@ export function assertTerminalRetired(vmid) {
   }
 }
 
+// Both backup restores and snapshot rollbacks can reintroduce an old CA entry.
 export function assertTerminalRestoreSafe(vmid) {
   assertTerminalRetired(vmid);
   const target = automaticTargets.get(String(vmid));

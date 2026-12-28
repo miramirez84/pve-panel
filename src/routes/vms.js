@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import { db, audit } from '../db.js';
 import { config } from '../config.js';
-import { automaticTargets, assertTerminalRetired } from '../terminal-enrollment.js';
+import { automaticTargets, assertTerminalRestoreSafe } from '../terminal-enrollment.js';
 import {
   pve, clusterGuests, locateGuest, guestPath, invalidateGuestCache, bootDiskKey, diskSizeGb,
 } from '../pve.js';
@@ -642,7 +642,7 @@ export default async function vmRoutes(app) {
 
   app.post('/api/vms/:vmid/snapshots/:name/rollback', async (req, reply) => {
     const { guest, path } = await ownedGuest(req);
-    assertTerminalRetired(Number(req.params.vmid));
+    assertTerminalRestoreSafe(Number(req.params.vmid));
     if (!SNAPSHOT_NAME.test(req.params.name)) return reply.code(400).send({ error: 'Invalid snapshot name' });
     const upid = await pve.post(`${path}/snapshot/${req.params.name}/rollback`);
     return recordTask(req, guest, upid, 'snapshot_rollback');

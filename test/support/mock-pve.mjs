@@ -455,6 +455,12 @@ export async function startMockPve({ port = 0, terminalAgent } = {}) {
     if (rest === '/rrddata') return send(res, Array.from({length:5},(_,i)=>({time:i,cpu:0.1*i,mem:1e9,maxmem:4e9,netin:100,netout:50})));
     if (rest === '/snapshot' && req.method === 'POST') { const b = await body(req); const v = vms.get(vmid);
       return send(res, task('qmsnapshot', vmid, 800, () => { (v.snaps ??= []).push({ name: b.snapname, description: b.description ?? '', snaptime: Math.floor(Date.now() / 1000), vmstate: b.vmstate ? 1 : 0 }); })); }
+    const rollback = rest.match(/^\/snapshot\/([^/]+)\/rollback$/);
+    if (rollback && req.method === 'POST') {
+      const v = vms.get(vmid);
+      if (!(v.snaps ?? []).some(s => s.name === rollback[1])) return send(res, null, 404, 'Snapshot not found');
+      return send(res, task('qmrollback', vmid, 800));
+    }
     if (rest === '/snapshot') return send(res, [...(vms.get(vmid)?.snaps ?? []), { name: 'current' }]);
     if (rest === '/vncproxy') return send(res, {port:5900, ticket:'PVEVNC:abc'});
     send(res, null, 501);

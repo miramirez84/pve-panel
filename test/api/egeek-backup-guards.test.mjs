@@ -40,3 +40,27 @@ test('restore rejects active publications and managed SSH history before queuing
  assert.match(r.json.error,/historical Linux terminal access/);
  assert.equal(db.prepare("SELECT count(*) n FROM backup_jobs WHERE action='restore'").get().n,0);
 });
+
+test('snapshot rollback rejects historical terminal access while ordinary snapshots remain usable', async t => {
+  const stack = await startStack();
+  const db = new DatabaseSync(path.join(stack.dir, 'panel.db'));
+  t.after(async () => { db.close(); await stack.stop(); });
+  const admin = await stack.adminSession();
+  const owner = await stack.customerWith('snapshot-owner@example.invalid');
+  const other = await stack.customerWith('snapshot-other@example.invalid');
+  const vmid = 101;
+  const route = '/api/vms/101/snapshots';
+  assert.equal((await admin.put('/api/admin/vms/101', { userId: owner.userId })).status, 200);
+  assert.equal((await owner.post(route, { name: 'before_terminal' })).status, 200);
+  await waitFor(async () => (await owner.get(route)).json.some(s => s.name === 'before_terminal'));
+  const rollback = route + '/before_terminal/rollback';
+  assert.equal((await owner.post(rollback)).status, 200);
+  const before = db.prepare("SELECT count(*) n FROM tasks WHERE vmid=? AND action='snapshot_rollback'").get(vmid).n;
+  assert.equal(before, 1);
+  db.prepare("INSERT INTO audit_log(vmid,action) VALUES(?,'linux_terminal_revocation_requested')").run(vmid);
+  assert.equal((await other.post(rollback)).status, 404);
+  const denied = await owner.post(rollback);
+  assert.equal(denied.status, 409, denied.text);
+  assert.match(denied.json.error, /historical Linux terminal access/);
+  assert.equal(db.prepare("SELECT count(*) n FROM tasks WHERE vmid=? AND action='snapshot_rollback'").get(vmid).n, before);
+});

@@ -115,6 +115,10 @@ try {
   assert.equal(restore.status, 409, restore.text);
   assert.match(restore.json.error, /historical Linux terminal access/);
   assert.equal(stack.mock.vms.get(101).status, 'running');
+  const rollback = await owner.post('/api/vms/101/snapshots/snapshot/rollback');
+  assert.equal(rollback.status, 409, rollback.text);
+  assert.match(rollback.json.error, /historical Linux terminal access/);
+  assert.equal((await witness.post('/api/vms/101/snapshots/snapshot/rollback')).status, 404);
   const mismatchedGuest = spawnSync('/usr/bin/python3', ['-c', guestScript], {
     input: JSON.stringify({ ...lastRequest, enable: true, hostKey: key(personal + '.pub') }),
     encoding: 'utf8', timeout: 5000,
