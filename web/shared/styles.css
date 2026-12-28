@@ -1221,8 +1221,17 @@ dialog::backdrop { backdrop-filter: blur(4px); }
 .file-list a.btn, .backup-list a.btn { text-decoration: none; }
 .choice-tag { font-weight: 600; margin-left: 4px; vertical-align: 1px; }
 
-.public-ssh-trigger { margin-top: 6px; white-space: nowrap; }
-.public-ssh-trigger .icon { color: var(--tint-ink); }
+.admin-ssh-user { display: flex; align-items: center; gap: 5px; }
+.public-ssh-control { position: relative; display: inline-flex; flex: none; }
+.public-ssh-trigger[data-configured="true"] { color: var(--tint-ink); background: var(--tint); }
+.public-ssh-tooltip {
+  position: absolute; z-index: 2; bottom: 100%; inset-inline-end: 0;
+  white-space: nowrap; padding: 5px 8px; border-radius: 7px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--edge);
+  box-shadow: var(--shadow-1); font-size: 12px; visibility: hidden;
+}
+.public-ssh-control:hover .public-ssh-tooltip,
+.public-ssh-trigger:focus-visible + .public-ssh-tooltip { visibility: visible; }
 dialog#public-ssh-dialog { width: min(540px, calc(100vw - 32px)); }
 .public-ssh-form input { width: 100%; }
 .public-ssh-form input[name="port"] { max-width: 12ch; }

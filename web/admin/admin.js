@@ -364,14 +364,21 @@ export function createAdmin({ root, api, toast, fail, confirmAction, promptText,
                  maxlength="80" aria-label="Name shown to customer for server ${v.vmid}" ${v.userId ? '' : 'disabled'}>
         </td>
         <td>
-          <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
-                 class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId || v.terminal?.available ? '' : 'disabled'}>
-          ${v.sshUser && v.state === 'ready' && v.status !== 'missing' ? `
-            <button class="btn small public-ssh-trigger" type="button" data-edit-public-ssh
-                    aria-haspopup="dialog" aria-label="Public SSH for server ${v.vmid}">
-              ${icon('terminal', { size: 16 })}<span>Public SSH</span>
-              <span class="muted">· ${v.sshPublicHost ? 'Configured' : 'Not configured'}</span>
-            </button>` : ''}
+          <div class="admin-ssh-user">
+            <input data-ssh-user value="${esc(v.sshUser ?? '')}" placeholder="disabled" maxlength="32"
+                   class="narrow mono" aria-label="Linux SSH user for server ${v.vmid}" ${v.userId || v.terminal?.available ? '' : 'disabled'}>
+            ${v.sshUser && v.state === 'ready' && v.status !== 'missing' ? `
+              <span class="public-ssh-control">
+                <button class="icon-btn act public-ssh-trigger" type="button" data-edit-public-ssh
+                        data-configured="${Boolean(v.sshPublicHost)}" aria-haspopup="dialog"
+                        aria-label="Public SSH for server ${v.vmid}" aria-describedby="public-ssh-tip-${v.vmid}">
+                  ${icon('terminal', { size: 18 })}
+                </button>
+                <span class="public-ssh-tooltip" id="public-ssh-tip-${v.vmid}" role="tooltip">
+                  ${v.sshPublicHost ? 'Edit public SSH · Configured' : 'Set up public SSH · Not configured'}
+                </span>
+              </span>` : ''}
+          </div>
         </td>
         <td class="actions">
           ${serverActions(v)}
