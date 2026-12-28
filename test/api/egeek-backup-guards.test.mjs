@@ -33,5 +33,10 @@ test('restore rejects active publications and managed SSH history before queuing
  db.prepare('UPDATE vms SET ssh_user=NULL WHERE vmid=102').run();
  db.prepare("INSERT INTO audit_log(vmid,action) VALUES(102,'ssh_key_removed')").run();
  r=await customer.post('/api/vms/102/backups/restore',{id:volid,backupFirst:false});assert.equal(r.status,409,r.text);assert.match(r.json.error,/SSH/);
+ db.prepare("DELETE FROM audit_log WHERE vmid=102 AND action='ssh_key_removed'").run();
+ db.prepare("INSERT INTO audit_log(vmid,action) VALUES(102,'linux_terminal_revocation_requested')").run();
+ r=await customer.post('/api/vms/102/backups/restore',{id:volid,backupFirst:false});
+ assert.equal(r.status,409,r.text);
+ assert.match(r.json.error,/historical Linux terminal access/);
  assert.equal(db.prepare("SELECT count(*) n FROM backup_jobs WHERE action='restore'").get().n,0);
 });

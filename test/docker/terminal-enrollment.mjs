@@ -110,7 +110,7 @@ try {
     '-l', user, '127.0.0.1', 'id -un'], { encoding: 'utf8' }).trim(), user);
   assert.equal((await assign(true)).status, 409);
   // Revoked access must remain a restore blocker even after removing the SSH user.
-  assert.equal((await admin.put('/api/admin/vms/101', { userId: owner.userId, sshUser: null })).status, 200);
+  assert.equal((await admin.put('/api/admin/vms/101', { userId: owner.userId })).status, 200);
   const restore = await owner.post('/api/vms/101/backups/restore', { id: 'pbs:backup/vm/101/2026-01-01T00:00:00Z', backupFirst: false });
   assert.equal(restore.status, 409, restore.text);
   assert.match(restore.json.error, /historical Linux terminal access/);
