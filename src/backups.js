@@ -451,13 +451,21 @@ async function schedulerTick(log) {
     SELECT b.*, v.state AS vm_state, v.user_id AS owner FROM backup_schedules b JOIN vms v ON v.vmid = b.vmid
     WHERE b.next_run_at <= ?`).all(new Date().toISOString());
   for (const sch of due) {
-    const advance = (error = null) => db.prepare('UPDATE backup_schedules SET next_run_at = ?, last_run_at = ?, last_error = COALESCE(?, last_error) WHERE vmid = ?')
-      .run(nextRun(sch), new Date().toISOString(), error, sch.vmid);
-    if (sch.owner !== sch.user_id) { db.prepare('DELETE FROM backup_schedules WHERE vmid = ?').run(sch.vmid); continue; }
+    const next = nextRun(sch);
+    // Claim this occurrence before any asynchronous storage request; another
+    // scheduler tick may have processed the same row in the meantime.
+    const advance = (error = null) => db.prepare(`UPDATE backup_schedules
+      SET next_run_at=?, last_run_at=?, last_error=COALESCE(?, last_error)
+      WHERE vmid=? AND user_id=? AND next_run_at=?`)
+      .run(next, new Date().toISOString(), error, sch.vmid, sch.user_id, sch.next_run_at).changes === 1;
+    if (sch.owner !== sch.user_id) {
+      db.prepare('DELETE FROM backup_schedules WHERE vmid=? AND user_id=? AND next_run_at=?')
+        .run(sch.vmid, sch.user_id, sch.next_run_at);
+      continue;
+    }
     if (!s.schedules || !backupsAvailableFor(sch.user_id) || sch.vm_state !== 'ready') { advance(); continue; }
     if (activeJobFor.get(sch.vmid)) { advance('Skipped: another backup or restore was running'); continue; }
-    advance();
-    const next = db.prepare('SELECT next_run_at FROM backup_schedules WHERE vmid = ?').get(sch.vmid).next_run_at;
+    if (!advance()) continue;
     const currentSchedule = () => db.prepare('SELECT 1 FROM backup_schedules WHERE vmid=? AND user_id=? AND next_run_at=?')
       .get(sch.vmid, sch.user_id, next);
     try {
