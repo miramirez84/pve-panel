@@ -217,6 +217,23 @@ test('automatic backups keep only the newest ones', { timeout: 90_000 }, async (
 
   const due = () => dbh.prepare("UPDATE backup_schedules SET next_run_at = '2000-01-01T00:00:00.000Z' WHERE vmid = ?").run(vmid);
   const scheduled = async () => (await info()).backups.filter((b) => b.kind === 'scheduled');
+  const before = await info();
+  const max = before.used;
+  assert.ok(max > 0);
+  await admin.patch(`/api/admin/users/${lena.userId}`, { maxBackups: max });
+  const backupsBefore = before.backups.map(b => b.id).sort();
+  const jobsBefore = dbh.prepare('SELECT count(*) n FROM backup_jobs WHERE vmid=?').get(vmid).n;
+  due();
+  const skipped = await waitFor(async () => {
+    const current = await info();
+    return current.schedule.lastError ? current : null;
+  }, { timeout: 30_000, what: 'the quota-limited schedule' });
+  assert.match(skipped.schedule.lastError, /You have .* backups for this server/);
+  assert.deepEqual(skipped.backups.map(b => b.id).sort(), backupsBefore);
+  assert.equal(dbh.prepare('SELECT count(*) n FROM backup_jobs WHERE vmid=?').get(vmid).n, jobsBefore);
+  assert.match(skipped.schedule.nextRunAt, /T03:30:00\.000Z$/);
+  // Restore sufficient capacity and ensure normal post-success rotation still works.
+  await admin.patch(`/api/admin/users/${lena.userId}`, { maxBackups: max + 2 });
   due();
   const first = await waitFor(async () => { const s = await scheduled(); return s.length === 1 ? s : null; }, { timeout: 30_000, what: 'the first automatic backup' });
   assert.match((await info()).schedule.nextRunAt, /T03:30:00\.000Z$/, 'next run moved on');
@@ -230,6 +247,7 @@ test('automatic backups keep only the newest ones', { timeout: 90_000 }, async (
 
   assert.equal((await lena.put(`/api/vms/${vmid}/backups/schedule`, { frequency: 'off' })).json.schedule, null);
   assert.equal((await info()).schedule, null);
+  await admin.patch(`/api/admin/users/${lena.userId}`, { maxBackups: null });
   await admin.put('/api/admin/settings/backups', { schedules: false });
   assert.equal((await lena.put(`/api/vms/${vmid}/backups/schedule`, { frequency: 'daily', hour: 1, minute: 0, keep: 1 })).status, 403);
   await admin.put('/api/admin/settings/backups', { schedules: true });

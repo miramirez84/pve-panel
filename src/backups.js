@@ -270,15 +270,20 @@ function insertJob(row, action, kind, options = null) {
   return presentJob(db.prepare('SELECT * FROM backup_jobs WHERE id = ?').get(id));
 }
 
-export async function startBackup(req, row, guest) {
+async function requireBackupRoom(row, guest) {
   if (!backupsAvailableFor(row.user_id)) throw new BackupError(403, 'Backups are not available for your account');
-  busyCheck(row.vmid);
   const list = await visibleBackups(row, guest);
   const max = maxBackupsFor(row.user_id);
   const used = list.filter((b) => b.kind !== 'provider').length;
   if (used >= max) {
     throw new BackupError(409, `You have ${used} of ${max} backups for this server. Delete one to make a new backup.`);
   }
+}
+
+export async function startBackup(req, row, guest) {
+  if (!backupsAvailableFor(row.user_id)) throw new BackupError(403, 'Backups are not available for your account');
+  busyCheck(row.vmid);
+  await requireBackupRoom(row, guest);
   audit(req, row.vmid, 'backup_create');
   return insertJob(row, 'backup', 'manual');
 }
@@ -452,9 +457,21 @@ async function schedulerTick(log) {
     if (!s.schedules || !backupsAvailableFor(sch.user_id) || sch.vm_state !== 'ready') { advance(); continue; }
     if (activeJobFor.get(sch.vmid)) { advance('Skipped: another backup or restore was running'); continue; }
     advance();
-    const row = db.prepare('SELECT * FROM vms WHERE vmid = ?').get(sch.vmid);
-    insertJob(row, 'backup', 'scheduled');
-    log?.info(`Scheduled backup of ${sch.vmid} queued`);
+    const next = db.prepare('SELECT next_run_at FROM backup_schedules WHERE vmid = ?').get(sch.vmid).next_run_at;
+    const currentSchedule = () => db.prepare('SELECT 1 FROM backup_schedules WHERE vmid=? AND user_id=? AND next_run_at=?')
+      .get(sch.vmid, sch.user_id, next);
+    try {
+      const row = db.prepare("SELECT * FROM vms WHERE vmid=? AND user_id=? AND state='ready'").get(sch.vmid, sch.user_id);
+      if (!row) continue;
+      await requireBackupRoom(row, await locate(sch.vmid));
+      if (!currentSchedule() || !backupSettings().schedules || !backupsAvailableFor(sch.user_id)) continue;
+      insertJob(row, 'backup', 'scheduled');
+      log?.info(`Scheduled backup of ${sch.vmid} queued`);
+    } catch (err) {
+      // A skipped run must not queue a backup or delete an existing copy.
+      db.prepare('UPDATE backup_schedules SET last_error=? WHERE vmid=? AND user_id=? AND next_run_at=?')
+        .run(String(err.message || err).slice(0, 500), sch.vmid, sch.user_id, next);
+    }
   }
 }
 
@@ -531,6 +548,15 @@ async function runJob(id, { resume = false } = {}) {
   try {
     const guest = await locate(job.vmid);
     if (job.action === 'backup') {
+      // Quotas or assignments may have changed while waiting in the queue. A
+      // resumed task already started in Proxmox must be followed to completion.
+      if (job.kind === 'scheduled' && !resume) {
+        const row = db.prepare("SELECT * FROM vms WHERE vmid=? AND user_id=? AND state='ready'").get(job.vmid, job.user_id);
+        if (!row || !backupSettings().schedules || !db.prepare('SELECT 1 FROM backup_schedules WHERE vmid=? AND user_id=?').get(job.vmid, job.user_id)) {
+          throw new BackupError(409, 'Scheduled backup is no longer enabled for this server');
+        }
+        await requireBackupRoom(row, guest);
+      }
       const volid = await backupNow(job, guest, job.kind, resume ? job.upid : null);
       if (job.kind === 'scheduled') {
         await rotate(job, guest);

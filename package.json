@@ -1,6 +1,6 @@
 {
   "name": "pve-panel",
-  "version": "1.16.0-egeek.1-unified.2",
+  "version": "1.16.0-egeek.1-unified.3",
   "description": "Customer self-service control panel for Proxmox VE",
   "private": true,
   "license": "MIT",
